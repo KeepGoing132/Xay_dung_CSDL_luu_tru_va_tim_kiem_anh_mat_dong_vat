@@ -17,8 +17,8 @@ from PIL import Image, ImageOps
 MODEL_DIR = Path(__file__).resolve().parent
 ROOT = MODEL_DIR.parent
 sys.path.insert(0, str(ROOT))
-from backend.src.cutouts import validate_cutout
-from backend.src.config import BACKGROUND_MODEL_SHA256 as MODEL_SHA256, OFFICIAL_MODEL_RUNTIME, OFFICIAL_REMBG_VERSION
+from backend.core.cutouts import validate_cutout
+from backend.common.config import BACKGROUND_MODEL_SHA256 as MODEL_SHA256, OFFICIAL_MODEL_RUNTIME, OFFICIAL_REMBG_VERSION
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
 
 
@@ -107,6 +107,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, required=True, help="Image or directory (recursive)")
     parser.add_argument("--output", type=Path, default=ROOT / "data" / "background_removed")
+    parser.add_argument("--report-dir", type=Path, help="Write processing reports separately from output images")
     parser.add_argument("--limit", type=int, help="Process only the first N images")
     parser.add_argument("--threads", type=int, default=2)
     parser.add_argument("--provider", choices=["cpu", "directml"], default="directml")
@@ -200,7 +201,9 @@ def main() -> int:
         "pending": len(jobs) - len(records) - len(errors), "fatal_provider_error": fatal_error,
         "images": records, "errors": errors,
     }
-    report_path = output_root / ("processing-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f") + ".json")
+    report_root = args.report_dir or output_root
+    report_root.mkdir(parents=True, exist_ok=True)
+    report_path = report_root / ("processing-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f") + ".json")
     with report_path.open("x", encoding="utf-8") as stream:
         json.dump(report, stream, ensure_ascii=False, indent=2)
     print(f"Report: {report_path}")

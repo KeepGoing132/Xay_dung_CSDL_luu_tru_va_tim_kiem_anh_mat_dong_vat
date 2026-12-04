@@ -15,13 +15,13 @@ import sys
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from backend.src.config import AppConfig, PROFILE_SETTINGS, default_weights_for
-from backend.src.features import extract_features
-from backend.src.ingestion import IngestionService
-from backend.src.models import Weights
-from backend.src.preprocessing import preprocess_image
-from backend.src.repository import Repository
-from backend.src.similarity import normalize_weights, compare_features, rank_scored_candidates
+from backend.common.config import AppConfig, PROFILE_SETTINGS, default_weights_for
+from backend.core.features import extract_features
+from backend.services.ingestion import IngestionService
+from backend.common.models import Weights
+from backend.core.preprocessing import preprocess_image
+from backend.storage.repository import Repository
+from backend.core.similarity import normalize_weights, compare_features, rank_scored_candidates
 
 def percentile95(values):
     return float(np.percentile(values, 95)) if values else ""
@@ -82,7 +82,7 @@ def parse_weight_overrides(spec, weights):
 
 def load_query_originals(config, manifest_path):
     """Tra nguồn ảnh truy vấn theo đường dẫn ảnh hoặc đường dẫn mask của nó."""
-    from backend.src.processing_service import DatasetProcessingService
+    from backend.services.processing_service import DatasetProcessingService
     processing = DatasetProcessingService(config)
     originals = {}
     with manifest_path.open(encoding="utf-8-sig", newline="") as stream:
@@ -105,7 +105,7 @@ def evaluate_runs(rows, runs, config, bundle, candidates, gallery_pixel_hashes=(
                           "top1": [], "top5": []} for key in runs}
     if originals is None:
         originals = load_query_originals(config, config.source_manifest_path)
-    from backend.src.processing_service import DatasetProcessingService
+    from backend.services.processing_service import DatasetProcessingService
     processing = DatasetProcessingService(config)
     for index, row in enumerate(rows, 1):
         known = row["species_name"].casefold() in known_species
@@ -260,9 +260,10 @@ def main():
         for name, family in families.items():
             runs[f"ALL4_{name}"] = Weights.from_dict({key: value * (2 if key in family else 1) for key, value in weights.items()})
     if args.use_selected_weights:
-        if not selected_path.exists():
+        runtime_selection = selected_path if args.output_dir else config.selected_weights_path
+        if not runtime_selection.exists():
             raise ValueError("Run full validation first to select weights")
-        selected = json.loads(selected_path.read_text(encoding="utf-8"))
+        selected = json.loads(runtime_selection.read_text(encoding="utf-8"))
         if selected.get("signature") != signature:
             raise ValueError("Selected weights belong to another dataset/configuration; rerun validation")
         runs["E_SELECTED"] = Weights.from_dict(selected["weights"])
@@ -288,6 +289,9 @@ def main():
         selected_path.write_text(json.dumps({"signature": signature, "selected_from": best["run_id"],
             "validation_mean_same_species_p5": best["mean_all_known_p5"], "weights": json.loads(best["weights"]),
             "rule": "max validation mean_all_known_p5; no failed queries; tie by run_id; labels only, not visual judgments"}, indent=2), encoding="utf-8")
+        # Only the selected parameters are runtime data; full reports stay outside.
+        config.selected_weights_path.parent.mkdir(parents=True, exist_ok=True)
+        config.selected_weights_path.write_bytes(selected_path.read_bytes())
     experiment = {**signature, "split": args.split, "n_queries": len(rows), "candidate_count": len(loaded.candidates),
                   "query_keys": [r["relative_path"] for r in rows],
                   "rejected_candidates": [r.__dict__ for r in loaded.rejected],

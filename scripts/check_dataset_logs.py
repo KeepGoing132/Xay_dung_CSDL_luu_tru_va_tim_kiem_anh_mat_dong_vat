@@ -1,10 +1,4 @@
-"""Kiểm tra đồng bộ log từng ảnh: manifest, orientation-log, inventory, manifest chạy, ATTRIBUTION.
-
-Mỗi ảnh trong data/dataset512-left/images512 phải có đúng một dòng ở manifest.csv và
-orientation-log.csv; checksum/kích thước trong log phải khớp file thật; inventory.csv và
-manifest chạy của profile đang chọn (mặc định foreground4_hogpca512_sources.csv) và ATTRIBUTION.html phải khớp cùng
-tập ảnh. Lệnh trả mã lỗi 1 khi phát hiện lệch.
-"""
+"""Kiểm tra ảnh trong dataset512-left/images512 khớp manifest, orientation-log, inventory và ATTRIBUTION."""
 from pathlib import Path
 import argparse
 import csv
@@ -14,7 +8,7 @@ import sys
 from collections import Counter
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from backend.src.config import AppConfig
+from backend.common.config import AppConfig
 
 
 def load(path: Path) -> list[dict]:
@@ -38,6 +32,11 @@ def check(config) -> list[str]:
     root = config.data_root / "dataset512-left"
     data_root = config.data_root
     disk = {str(p.relative_to(data_root)).replace("\\", "/") for p in (root / "images512").glob("*/*.png")}
+    # Ảnh chép thêm vào thư mục gốc rồi nhập qua "Quản lý gallery" được ghi ở manifest bổ sung;
+    # chúng không thuộc bộ dữ liệu đã tuyển chọn nên không kiểm theo các log của bộ gốc.
+    additions = config.additions_manifest_path
+    if additions.is_file():
+        disk -= {row["scanned_from"] for row in load(additions) if row.get("scanned_from")}
 
     manifest = load(root / "manifest.csv")
     man_paths = [row["data_relative_path"] for row in manifest]
@@ -45,7 +44,7 @@ def check(config) -> list[str]:
         if path not in disk:
             problems.append(f"manifest row without file: {path}")
     for path in sorted(disk - set(man_paths)):
-        problems.append(f"image without manifest row: {path}")
+        problems.append(f"image without manifest row (chưa nhập; dùng Quản lý gallery → Quét thư mục): {path}")
     for path, count in Counter(man_paths).items():
         if count > 1:
             problems.append(f"duplicate manifest rows ({count}): {path}")
@@ -60,7 +59,7 @@ def check(config) -> list[str]:
         if row["width"] != "512" or row["height"] != "512":
             problems.append(f"logged size is not 512x512: {row['data_relative_path']}")
 
-    orientation = load(root / "orientation-log.csv")
+    orientation = load(config.dataset_audit_root / "orientation-log.csv")
     ori_paths = [row["orientation_output_relative_path"] for row in orientation]
     for path in ori_paths:
         if path not in disk:
@@ -75,7 +74,7 @@ def check(config) -> list[str]:
         if path.exists() and sha256_file(path) != row["file_sha256"]:
             problems.append(f"orientation checksum mismatch: {row['orientation_output_relative_path']}")
 
-    inventory = load(root / "inventory.csv")
+    inventory = load(config.dataset_audit_root / "inventory.csv")
     counts = Counter(row["species_name"] for row in manifest)
     declared = {row["species_name"]: int(row["selected_count"]) for row in inventory}
     if dict(counts) != declared:
@@ -99,7 +98,7 @@ def check(config) -> list[str]:
             f"ATTRIBUTION differs: only page {len(page_paths - disk)}, only disk {len(disk - page_paths)}"
         )
 
-    review = load(root / "quality-review.csv")
+    review = load(config.dataset_audit_root / "quality-review.csv")
     unknown = [row for row in review if row.get("current_status", "").startswith("replacement in dataset") is False and not row.get("current_status")]
     if unknown:
         problems.append(f"quality-review rows without current_status: {len(unknown)}")

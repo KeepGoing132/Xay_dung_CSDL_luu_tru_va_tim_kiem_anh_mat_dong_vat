@@ -9,15 +9,15 @@ import json
 import sys
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from backend.src.config import AppConfig,FEATURE_KEYS,feature_specs_for,PROFILE_SETTINGS
-from backend.src.errors import AppError
-from backend.src.repository import Repository
+from backend.common.config import AppConfig,FEATURE_KEYS,feature_specs_for,PROFILE_SETTINGS
+from backend.common.errors import AppError
+from backend.storage.repository import Repository
 
 
 def verify(config):
     path=config.data_root/'dataset512-left/manifest.csv'
     with path.open(encoding='utf-8-sig',newline='') as stream:rows=list(csv.DictReader(stream))
-    inventory_path=config.data_root/'dataset512-left/inventory.csv'
+    inventory_path=config.dataset_audit_root/'inventory.csv'
     with inventory_path.open(encoding='utf-8-sig',newline='') as stream:
         inventory=list(csv.DictReader(stream))
     expected_rows=sum(int(row['selected_count']) for row in inventory)

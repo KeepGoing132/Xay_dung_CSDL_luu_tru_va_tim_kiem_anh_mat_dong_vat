@@ -12,7 +12,7 @@ try {
         $env:CBIR_PROFILE = 'foreground4-v1'
     }
     # With no override, use the same 5,216-dimensional default as direct Python/uvicorn.
-    & '.venv/Scripts/python.exe' -m uvicorn backend.app:app --host 127.0.0.1 --port $Port
+    & '.venv/Scripts/python.exe' -m uvicorn backend.api.app:app --host 127.0.0.1 --port $Port
     if ($LASTEXITCODE -ne 0) { throw "Application exited with code $LASTEXITCODE" }
 }
 finally {

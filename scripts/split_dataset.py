@@ -1,26 +1,6 @@
-"""Tách bộ ảnh nguồn thành tập gallery (nhập CSDL) và tập test (query), 5 ảnh mỗi loài.
+"""Tách ảnh nguồn thành gallery và test (mặc định 5 ảnh/loài), chọn tất định theo sha256(seed|loài|path).
 
-Quy tắc (cố định, tái lập được bằng cùng một seed):
-
-- Mỗi ảnh chỉ thuộc một tập: `gallery` (nhập CSDL để truy hồi) hoặc `test` (query
-  đánh giá, không vào CSDL tìm kiếm). Không còn dòng `unassigned`.
-- Mỗi loài có đúng `--test-per-species` ảnh test, mặc định 5 và bắt buộc trong
-  khoảng 4-5.
-- Ảnh test phải có `quality_status=approved` và `group_id` không dùng chung với ảnh
-  khác (nhóm nhiều ảnh giữ trọn trong gallery để nhóm không xuyên split).
-- Chọn tất định, không dùng ngẫu nhiên có trạng thái: xếp hạng theo
-  sha256(seed|loài|relative_path) và lấy 5 digest nhỏ nhất, nên chạy lại cho cùng kết quả.
-  Mỗi loài lấy luân phiên giữa các đợt tuyển (selection_source) để tập test không dồn
-  vào một đợt nguồn duy nhất.
-- `--approve-reviewed-candidates` chuyển `reviewed_candidate` thành `approved` kèm ghi
-  chú, vì CSDL/chấm điểm chỉ nhận pending/approved/rejected; cần thiết để tập gallery
-  nhập được vào CSDL.
-
-`check` kiểm tra lại các bất biến trên manifest và đối chiếu cột split với manifest chạy
-manifest nguồn của profile đang chọn. Profile PCA512 mặc định ánh xạ test gốc thành validation.
-
-`export` sao 50 ảnh test ra một thư mục riêng (mặc định data/dataset512-test) kèm
-manifest-test.csv, README.md và kiểm checksum; ảnh gốc trong dataset512-left giữ nguyên.
+Lệnh con: split (ghi manifest), check (kiểm bất biến), export (sao tập test ra thư mục riêng).
 """
 from pathlib import Path
 import argparse
@@ -32,7 +12,7 @@ import shutil
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from backend.src.config import AppConfig
+from backend.common.config import AppConfig
 
 PROMOTION_NOTE = "AI visual review passed; promoted to approved for the gallery/test split 20/10/2026"
 MIN_TEST_PER_SPECIES = 4

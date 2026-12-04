@@ -8,8 +8,8 @@ import sys
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from backend.src.config import AppConfig
-from backend.src.repository import Repository
+from backend.common.config import AppConfig
+from backend.storage.repository import Repository
 
 
 def write_csv(path: Path, rows: list[dict[str, object]]) -> None:

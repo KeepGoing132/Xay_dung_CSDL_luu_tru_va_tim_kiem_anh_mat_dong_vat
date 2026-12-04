@@ -14,17 +14,17 @@ from time import perf_counter
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from backend.src.config import AppConfig, BUNDLE_NAME, PCA_PROFILES, FEATURE_KEYS, feature_specs_for, default_weights_for
-from backend.src.pca import PCAModel, fit_pca, save_pca, with_pca_specs
-from backend.src.codebook import with_codebook_specs
-from backend.src.calibration import canonical_hash, calibration_path, fit_calibration
-from backend.src.calibration_preparation import descriptor_bundle
-from backend.src.features import extract_features
-from backend.src.models import FeatureBundle, Weights, Candidate
-from backend.src.processing_service import DatasetProcessingService
-from backend.src.preprocessing import preprocess_image
-from backend.src.repository import Repository
-from backend.src.similarity import rank_candidates
+from backend.common.config import AppConfig, BUNDLE_NAME, PCA_PROFILES, FEATURE_KEYS, feature_specs_for, default_weights_for
+from backend.learning.pca import PCAModel, fit_pca, save_pca, with_pca_specs
+from backend.learning.codebook import with_codebook_specs
+from backend.learning.calibration import canonical_hash, calibration_path, fit_calibration
+from backend.learning.calibration_preparation import descriptor_bundle
+from backend.core.features import extract_features
+from backend.common.models import FeatureBundle, Weights, Candidate
+from backend.services.processing_service import DatasetProcessingService
+from backend.core.preprocessing import preprocess_image
+from backend.storage.repository import Repository
+from backend.core.similarity import rank_candidates
 from scripts.evaluate import validate_query_split, write_csv
 from scripts.prepare_dataset import prepare_sources
 
@@ -86,7 +86,7 @@ def main():
     sources=read_rows(base.source_manifest_path)
     validation=[{**r,'split':'validation','mask_split':r['split']} for r in sources if r['split']=='test']
     validate_query_split(validation,list(records.values()))
-    out=base.data_root/'evaluation/hog-pca-selection-v1';out.mkdir(parents=True,exist_ok=True)
+    out=base.external_root/'evaluation/hog-pca-selection-v1';out.mkdir(parents=True,exist_ok=True)
     matrices={key:np.stack([c.features.vectors[key] for c in loaded.candidates]) for key in FEATURE_KEYS}
     provenance={'baseline_profile':BUNDLE_NAME,'baseline_signature':bundle.signature,
         'source_split':'gallery','n_gallery':len(loaded.candidates),
@@ -140,7 +140,7 @@ def main():
             source_records=base_calibration['source_records'],preprocessing_version=base.preprocess_version,
             note='Gallery-only PCA/calibration; former test is validation. Four other descriptor metrics unchanged.')
         write_frozen_json(calibration_path(config),calibration)
-        from backend.src.calibration import calibrated_specs
+        from backend.learning.calibration import calibrated_specs
         calibrated=calibrated_specs(config,specs)
         trial=descriptor_bundle(config,calibrated)
         candidates=tuple(Candidate(c.image_id,c.processed_path,c.species_name,
@@ -174,7 +174,7 @@ def main():
     report={'selected':chosen['profile'],'selection_split':'validation','validation_queries':len(validation),
         'independent_test_queries':0,'selection_rule':{'max_p5_loss':args.max_p5_loss,'max_top1_loss':.02,'tie':'smallest dimension'},
         'metrics':metrics,'source_provenance':provenance,'integrity':compressed.dataset_integrity(),
-        'database_bytes':{'baseline':base.db_path.stat().st_size,'compressed':config.db_path.stat().st_size},
+        'database_bytes':{'baseline':repo.database_size,'compressed':compressed.database_size},
         'note':'Validation dimension selection only; no independent test claim. Original profile and all image files preserved.'}
     (out/'comparison.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
     columns=list(dict.fromkeys(key for row in metrics for key in row))

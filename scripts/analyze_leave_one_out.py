@@ -1,9 +1,4 @@
-"""So sánh các run bỏ-một-đặc-trưng với run đầy đủ trên cùng bộ query.
-
-Đọc metrics_<split>.csv và per_query_results_<split>.csv do evaluate.py sinh ra, tính
-chênh lệch P@5/top-1/top-5 và đối chiếu theo từng query (thắng/hòa/thua), để trả lời
-một nhóm đặc trưng — ví dụ Gabor — đóng góp dương hay âm trên bộ query độc lập.
-"""
+"""So sánh các run bỏ-một-đặc-trưng với run đầy đủ (P@5, top-1, top-5, thắng/hòa/thua theo query)."""
 from __future__ import annotations
 
 import argparse
@@ -13,7 +8,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from backend.src.config import AppConfig
+from backend.common.config import AppConfig
 
 METRIC_COLUMNS = ("mean_same_species_p5", "mean_all_known_p5", "macro_label_p5",
                   "top1_accuracy", "top5_accuracy", "latency_median_ms")

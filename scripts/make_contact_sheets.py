@@ -8,7 +8,7 @@ import sys
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from backend.src.config import AppConfig
+from backend.common.config import AppConfig
 
 
 def main() -> None:

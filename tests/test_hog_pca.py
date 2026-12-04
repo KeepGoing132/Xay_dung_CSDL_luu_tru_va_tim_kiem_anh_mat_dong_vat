@@ -4,13 +4,13 @@ import json
 import numpy as np
 import pytest
 
-from backend.src.config import feature_specs_for
-from backend.src.errors import AppError
-from backend.src.pca import PCAModel, fit_pca, save_pca, with_pca_specs, attach_projection
-from backend.src.calibration_preparation import descriptor_bundle
-from backend.src.preprocessing import preprocess_image
-from backend.src.features import extract_features
-from backend.src.repository import Repository
+from backend.common.config import feature_specs_for
+from backend.common.errors import AppError
+from backend.learning.pca import PCAModel, fit_pca, save_pca, with_pca_specs, attach_projection
+from backend.learning.calibration_preparation import descriptor_bundle
+from backend.core.preprocessing import preprocess_image
+from backend.core.features import extract_features
+from backend.storage.repository import Repository
 from PIL import Image
 from io import BytesIO
 
@@ -59,7 +59,7 @@ def test_extract_features_projects_hog_and_keeps_three_other_dimensions(app_conf
     groups=dict(bundle.configs)
     groups['hog']=replace(bundle.hog,projection=PCAModel(np.full(9864,.001),np.eye(128,9864),np.full(128,1/128)))
     bundle=replace(bundle,configs=groups)
-    import backend.src.features as feature_module
+    import backend.core.features as feature_module
     for key in ('spatial_hsv','rootsift_vlad','gabor'):
         dimension=specs[key]['dimension']
         monkeypatch.setitem(feature_module.EXTRA_EXTRACTORS,key,lambda rgb,parameters,d=dimension:np.full(d,1/d))

@@ -1,12 +1,4 @@
-"""Nạp trước cache mask cho ảnh truy vấn bằng đúng khoá cache của pipeline.
-
-Mỗi lượt truy vấn lạ phải khởi động lại model tách nền một lần (nạp ONNX + tạo phiên
-DirectML), nên đánh giá một bộ query mới rất chậm. Script này tính trước khoá cache
-sha256(model + pipeline + pixel RGB sau tiền xử lý) cho từng dòng manifest, chạy model
-một lần cho cả lô rồi ghi vào data/background_removed/queries/{pipeline}. Kết quả trùng
-khớp với đường truy vấn thật vì cache có nội dung là khoá; lần chạy sau chỉ kiểm tra và
-bỏ qua ảnh đã có.
-"""
+"""Tách nền trước cho các ảnh query theo đúng khóa cache của pipeline để đánh giá không phải chờ model."""
 from __future__ import annotations
 
 import argparse
@@ -18,10 +10,10 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from backend.src.config import (AppConfig, BACKGROUND_MODEL_SHA256, OFFICIAL_QUERY_PIPELINE,
+from backend.common.config import (AppConfig, BACKGROUND_MODEL_SHA256, OFFICIAL_QUERY_PIPELINE,
                                 SOURCE_PREPROCESS_VERSION)
-from backend.src.ingestion import IngestionService
-from backend.src.preprocessing import encode_processed_png, preprocess_image
+from backend.services.ingestion import IngestionService
+from backend.core.preprocessing import encode_processed_png, preprocess_image
 
 MODEL_PYTHON = Path("animal_face_model/.venv/Scripts/python.exe")
 MODEL_SCRIPT = Path("animal_face_model/remove_background.py")

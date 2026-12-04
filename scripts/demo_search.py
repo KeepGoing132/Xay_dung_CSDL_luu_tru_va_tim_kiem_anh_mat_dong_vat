@@ -9,10 +9,10 @@ import sys
 from PIL import Image, ImageDraw, ImageFont
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from backend.src.config import AppConfig, PROFILE_SETTINGS, default_weights_for
-from backend.src.models import SearchRequest, Weights
-from backend.src.repository import Repository
-from backend.src.search_service import SearchService
+from backend.common.config import AppConfig, PROFILE_SETTINGS, default_weights_for
+from backend.common.models import SearchRequest, Weights
+from backend.storage.repository import Repository
+from backend.services.search_service import SearchService
 
 
 def default_query(config: AppConfig) -> Path:

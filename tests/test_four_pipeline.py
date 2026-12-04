@@ -9,18 +9,18 @@ from PIL import Image
 import pytest
 from starlette.testclient import TestClient
 
-from backend.src.calibration_preparation import descriptor_bundle, prepare_calibration
-from backend.src.codebook import codebook_path, with_codebook_specs
-from backend.src.config import AppConfig, BUNDLE_NAME, DEFAULT_BUNDLE_NAME, OFFICIAL_BUNDLE_NAME, OFFICIAL_DIMENSIONS, FEATURE_KEYS, SOURCE_PREPROCESS_VERSION, feature_specs_for, default_weights_for
-from backend.src.errors import AppError
-from backend.src.features import extract_features
-from backend.src.ingestion import IngestionService
-from backend.src.models import CropBox, FeatureBundle, Candidate, SearchRequest, Weights
-from backend.src.preprocessing import preprocess_image
-from backend.src.processing_service import DatasetProcessingService, ProcessingJobs
-from backend.src.repository import Repository
-from backend.src.search_service import SearchService
-from backend.src.similarity import normalize_weights, compare_features, rank_candidates
+from backend.learning.calibration_preparation import descriptor_bundle, prepare_calibration
+from backend.learning.codebook import codebook_path, with_codebook_specs
+from backend.common.config import AppConfig, BUNDLE_NAME, DEFAULT_BUNDLE_NAME, OFFICIAL_BUNDLE_NAME, OFFICIAL_DIMENSIONS, FEATURE_KEYS, SOURCE_PREPROCESS_VERSION, feature_specs_for, default_weights_for
+from backend.common.errors import AppError
+from backend.core.features import extract_features
+from backend.services.ingestion import IngestionService
+from backend.common.models import CropBox, FeatureBundle, Candidate, SearchRequest, Weights
+from backend.core.preprocessing import preprocess_image
+from backend.services.processing_service import DatasetProcessingService, ProcessingJobs
+from backend.storage.repository import Repository
+from backend.services.search_service import SearchService
+from backend.core.similarity import normalize_weights, compare_features, rank_candidates
 
 
 def png(image):
@@ -176,12 +176,12 @@ def test_import_search_history_cache_and_missing_files(ready,monkeypatch):
     assert len(search.load_gallery()[0].candidates)==5
     with repo.connect() as db:
         config_id=next(iter(repo.ensure_bundle().config_ids.values()))
-        db.execute("UPDATE image_features SET vector_json='[0]' WHERE image_id=1 AND config_id=?",(config_id,));db.commit()
+        db.execute("UPDATE feature_hog.image_features SET vector_json='[0]' WHERE image_id=1 AND config_id=?",(config_id,));db.commit()
     assert len(search.load_gallery()[0].candidates)==4
 
 
 def test_pipeline_paths_unassigned_and_no_implicit_mask_approval(app_config):
-    from backend.src.background_import import build_manifest,run_import
+    from backend.services.background_import import build_manifest,run_import
     service,rows=sources(app_config,7)
     rows[-1]['split']='unassigned'
     with app_config.source_manifest_path.open('w',encoding='utf-8',newline='') as stream:
@@ -221,7 +221,7 @@ def test_query_cache_and_failure_are_explicit(app_config,monkeypatch):
 
 
 def test_web_single_config_search_and_initial_setup(ready,monkeypatch,app_config):
-    import backend.app as web
+    import backend.api.app as web
     service,rows,masks,repo=ready;search=SearchService(app_config,repo)
     monkeypatch.setattr(web,'services',lambda:(app_config,repo,search))
     monkeypatch.setattr(web,'services_for_profile',lambda profile:(app_config,repo,search))
@@ -240,7 +240,7 @@ def test_web_single_config_search_and_initial_setup(ready,monkeypatch,app_config
 
 
 def test_new_database_page_does_not_claim_retrieval_ready(app_config,monkeypatch):
-    import backend.app as web
+    import backend.api.app as web
     repo=Repository(app_config);repo.create_schema();search=SearchService(app_config,repo)
     monkeypatch.setattr(web,'services',lambda:(app_config,repo,search))
     with TestClient(web.app) as client:
@@ -255,7 +255,7 @@ def test_new_database_page_does_not_claim_retrieval_ready(app_config,monkeypatch
 
 def test_same_group_siblings_survive_import(app_config):
     """Hai ảnh khác nhau cùng group_id (nhiều crop cùng trang nguồn) phải cùng sống sót."""
-    from backend.src.background_import import build_manifest,run_import
+    from backend.services.background_import import build_manifest,run_import
     service,rows=sources(app_config)
     rows[4]['group_id']=rows[3]['group_id']
     with app_config.source_manifest_path.open('w',encoding='utf-8',newline='') as stream:
@@ -287,7 +287,7 @@ def test_same_group_siblings_survive_import(app_config):
 
 def test_import_never_stores_test_split(app_config):
     """Ảnh test là query đánh giá nên không được nhập đặc trưng vào CSDL."""
-    from backend.src.background_import import run_import
+    from backend.services.background_import import run_import
     service,rows=sources(app_config)
     for row in rows:row['split']='test'
     with app_config.source_manifest_path.open('w',encoding='utf-8',newline='') as stream:

@@ -8,8 +8,8 @@ import sys
 import threading
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from backend.src.config import AppConfig
-from backend.src.processing_service import DatasetProcessingService
+from backend.common.config import AppConfig
+from backend.services.processing_service import DatasetProcessingService
 
 
 def prepare_sources(config):
@@ -46,10 +46,10 @@ def prepare_sources(config):
 
 def prepare_codebook_only(config):
     """Fit hoặc kiểm tra lại codebook VLAD đóng băng từ mask gallery đã có."""
-    from backend.src.background_import import build_manifest
-    from backend.src.calibration_preparation import prepare_codebook
-    from backend.src.config import OFFICIAL_MASK_DIRECTORY, feature_specs_for
-    from backend.src.codebook import codebook_path
+    from backend.services.background_import import build_manifest
+    from backend.learning.calibration_preparation import prepare_codebook
+    from backend.common.config import OFFICIAL_MASK_DIRECTORY, feature_specs_for
+    from backend.learning.codebook import codebook_path
     cutouts = config.data_root / "background_removed" / OFFICIAL_MASK_DIRECTORY
     _, rows, _ = build_manifest(config, config.source_manifest_path, cutouts, reviewed=True,
                                source_splits={"gallery"})

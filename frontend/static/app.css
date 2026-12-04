@@ -480,3 +480,65 @@ input[type="range"]::-moz-range-thumb { width: 10px; height: 10px; border: 3px s
 .mask-review-card small { display: block; font-size: var(--text-md); overflow-wrap: anywhere; color: var(--muted); }
 @media (max-width: 1000px) { .mask-review-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 620px) { .mask-review-grid { grid-template-columns: 1fr; } .topbar-meta > label { display: none; } .topbar-meta select { max-width: 190px; font-size: var(--text-md); } }
+
+/* Quản lý gallery */
+.gallery-add-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 24px; align-items: stretch; margin-top: 4px; }
+.gallery-drop { position: relative; margin-top: 16px; min-height: 230px; }
+.gallery-drop small { margin-top: 10px; color: var(--muted); font-size: var(--text-md); }
+.gallery-add-form { display: flex; flex-direction: column; gap: 14px; margin-top: 16px; }
+.gallery-add-form > label:first-child { display: grid; gap: 8px; font-size: var(--text-sm); font-weight: 500; color: var(--muted); }
+.gallery-add-form input[list] { height: 46px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 9px; background: var(--surface-2); color: var(--text); font: inherit; font-size: var(--text-md); }
+.gallery-add-form input[list]:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.gallery-folder-button { cursor: pointer; }
+.gallery-add-form .search-button { margin-top: 0; }
+.gallery-add-form .search-button:disabled { opacity: .5; cursor: default; }
+.gallery-add-form .form-hint { margin: 0; font-size: var(--text-sm); line-height: 1.6; }
+.gallery-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+.gallery-tab { min-height: 42px; padding: 8px 16px; display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--border-strong); border-radius: 11px; background: var(--surface-2); color: var(--muted); font: inherit; font-size: var(--text-base); cursor: pointer; }
+.gallery-tab span { padding: 1px 8px; border-radius: 7px; background: #ffffff10; font-size: var(--text-sm); }
+.gallery-tab.is-active { color: var(--text); border-color: var(--accent); background: rgba(59,130,246,.12); }
+.gallery-toolbar select { height: 40px; margin-left: 6px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: 9px; background: var(--surface-2); color: var(--text); }
+.danger-button { color: #ff9aa8; border-color: #ff9aa840; }
+.danger-button:hover { background: rgba(239,68,68,.12); }
+.mask-pair.is-single { grid-template-columns: 1fr; }
+#gallery-grid.is-dense { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+@media (max-width: 1200px) { #gallery-grid.is-dense { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 1000px) { .gallery-add-grid { grid-template-columns: 1fr; } #gallery-grid.is-dense { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 620px) { #gallery-grid.is-dense { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.mask-pair.is-single figcaption { display: none; }
+.gallery-scan-panel .panel-heading { flex-wrap: wrap; }
+.gallery-scan-panel .panel-heading code { font-family: var(--font-mono); font-size: var(--text-sm); color: var(--text); }
+.gallery-scan-toolbar { margin: 18px 0 0; }
+.gallery-scan-import { width: auto; margin-top: 0; min-height: 44px; padding: 0 18px; font-size: var(--text-base); }
+.gallery-scan-import:disabled { opacity: .5; cursor: default; }
+.gallery-scan-summary { color: var(--muted); font-size: var(--text-md); }
+.gallery-scan-grid { margin-top: 16px; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
+.scan-card[data-status="duplicate"], .scan-card[data-status="invalid"] { opacity: .6; }
+.scan-card p { font-size: var(--text-sm); }
+@media (max-width: 1200px) { .gallery-scan-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 620px) { .gallery-scan-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Pipeline chuẩn hóa ảnh */
+.normalize-workspace { width: 100%; max-width: 1460px; margin: 0 auto; display: grid; grid-template-columns: minmax(310px, 390px) minmax(0, 1fr); gap: 22px; align-items: start; }
+.norm-result { padding: 22px; min-width: 0; }
+.norm-steps { margin-top: 18px; }
+.norm-steps .pipeline { flex-wrap: wrap; row-gap: 10px; }
+.norm-flow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; counter-reset: step; }
+.norm-step { position: relative; padding: 12px; border: 1px solid var(--border-strong); border-radius: 14px; background: var(--surface); min-width: 0; }
+.norm-step img { width: 100%; aspect-ratio: 1; object-fit: contain; display: block; border-radius: 8px; background: #fff; }
+.norm-step.transparent-preview img { background-color: #fff; background-image: conic-gradient(#e2e5e1 25%, #fff 0 50%, #e2e5e1 0 75%, #fff 0); background-size: 16px 16px; }
+.norm-index { position: absolute; top: 18px; left: 18px; width: 26px; height: 26px; display: grid; place-items: center; border-radius: 50%; background: var(--primary); color: #17100a; font-weight: 700; font-size: var(--text-sm); }
+.norm-step h3 { margin: 10px 0 4px; font-size: var(--text-lg); }
+.norm-step p { margin: 0 0 8px; color: var(--muted); font-size: var(--text-sm); line-height: 1.5; }
+.norm-step dl { margin: 0; display: grid; gap: 3px; font-size: var(--text-xs); }
+.norm-step dl div { display: flex; justify-content: space-between; gap: 8px; }
+.norm-step dt { color: var(--muted-2); }
+.norm-step dd { margin: 0; font-family: var(--font-mono); overflow-wrap: anywhere; text-align: right; }
+.norm-save { display: grid; gap: 10px; margin-top: 18px; }
+.norm-species { display: grid; gap: 8px; font-size: var(--text-sm); font-weight: 500; color: var(--muted); }
+.norm-species input { height: 44px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 9px; background: var(--surface-2); color: var(--text); font: inherit; }
+.norm-save .form-hint { margin: 0; }
+#norm-preview-wrap { cursor: pointer; }
+@media (max-width: 1200px) { .norm-flow { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 1000px) { .normalize-workspace { grid-template-columns: 1fr; } }
+@media (max-width: 620px) { .norm-flow { grid-template-columns: 1fr; } }

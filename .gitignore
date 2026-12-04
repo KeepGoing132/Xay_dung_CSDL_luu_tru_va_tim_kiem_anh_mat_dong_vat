@@ -1,33 +1,21 @@
+# Runtime: trình thông dịch Python, môi trường ảo, dữ liệu và trọng số model
 /tmp/
 /data/
-/docs/
-/docx/
 .venv/
 animal_face_model/*.onnx
-data/background_removed/
-data/background_removed-test/
-data/processing_jobs/
+/animal_face_model/runtime-directml/
+
+# Tài liệu Word giữ cục bộ; sơ đồ kiến trúc HTML được theo dõi
+/docs/*.docx
+/docs/references/
+
+# Sinh tự động
 __pycache__/
 *.py[cod]
 *.egg-info/
 .pytest_cache/
 .coverage
 htmlcov/
-data/downloads/
-data/backups/
-data/source/
-data/original/
-data/processed/
-data/queries/
-data/review/
-data/evaluation*/
-data/statistics/
-data/demo/
-data/*.db
-data/*.db-*
-artifacts/figures/
-artifacts/evaluation/**
-artifacts/report-evidence/
-artifacts/evaluation/*.md
-!artifacts/evaluation/.gitkeep
-/animal_face_model/runtime-directml/
+
+.claude/
+/docs/*.pdf

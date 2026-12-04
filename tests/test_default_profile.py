@@ -21,9 +21,9 @@ def test_entry_points_share_default_and_explicit_override(override, profile, hog
         env['CBIR_PROFILE'] = override
     source = '''
 import inspect, json
-from backend.src.config import AppConfig, OFFICIAL_BUNDLE_NAME, OFFICIAL_DIMENSIONS, feature_specs_for, feature_labels_for
-from backend.src.calibration import fit_calibration
-from backend import app
+from backend.common.config import AppConfig, OFFICIAL_BUNDLE_NAME, OFFICIAL_DIMENSIONS, feature_specs_for, feature_labels_for
+from backend.learning.calibration import fit_calibration
+from backend.api import app
 c = AppConfig.default()
 s = feature_specs_for()
 print(json.dumps(dict(profile=c.bundle_name, web=app.OFFICIAL_BUNDLE_NAME,

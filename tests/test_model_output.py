@@ -5,7 +5,7 @@ from PIL import Image
 import pytest
 
 from animal_face_model.remove_background import process_image
-from backend.src.background_import import build_manifest
+from backend.services.background_import import build_manifest
 from test_four_pipeline import sources as dataset
 
 
@@ -44,8 +44,8 @@ def test_gallery_calibration_does_not_read_incomplete_query_masks(app_config):
 
 def test_codebook_and_calibration_keep_per_image_quality_and_ignore_test_masks(app_config, monkeypatch):
     import csv
-    import backend.src.calibration_preparation as calibration
-    import backend.src.dataset_preparation as preparation
+    import backend.learning.calibration_preparation as calibration
+    import backend.services.dataset_preparation as preparation
     from scripts.prepare_dataset import prepare_codebook_only
 
     service, rows = dataset(app_config)

@@ -5,10 +5,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.src.calibration_preparation import descriptor_bundle
-from backend.src.config import feature_specs_for
-from backend.src.models import Weights
-from backend.src.processing_service import DatasetProcessingService
+from backend.learning.calibration_preparation import descriptor_bundle
+from backend.common.config import feature_specs_for
+from backend.common.models import Weights
+from backend.services.processing_service import DatasetProcessingService
 from scripts import evaluate
 
 
@@ -58,7 +58,8 @@ def test_selected_weights_require_validation_and_matching_dataset(evaluation_cli
     monkeypatch.setattr('sys.argv', ['evaluate.py', '--split', 'test', '--use-selected-weights'])
     evaluate.main()
     assert 'E_SELECTED' in calls[-1][1]
-    path = output / 'selected_weights.json'
+    path = evaluate.AppConfig.default().selected_weights_path
+    assert path.read_bytes() == (output / 'selected_weights.json').read_bytes()
     selected = json.loads(path.read_text())
     selected['signature']['manifest_sha256'] = 'changed'
     path.write_text(json.dumps(selected))

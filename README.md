@@ -21,46 +21,102 @@ HOG-PCA, codebook VLAD và thang điểm chỉ được học từ gallery.
 powershell -ExecutionPolicy Bypass -File scripts/run_app.ps1
 ```
 
-Mở `http://127.0.0.1:8000`. Dùng `-Port 8765` để đổi cổng. Chạy trực tiếp cũng dùng
-cùng profile mặc định:
+Mở `http://127.0.0.1:8000`. Dùng `-Port 8765` để đổi cổng, hoặc chạy trực tiếp:
 
 ```powershell
-.venv/Scripts/python.exe -m uvicorn backend.app:app --host 127.0.0.1 --port 8000
+.venv/Scripts/python.exe -m uvicorn backend.api.app:app --host 127.0.0.1 --port 8000
 ```
 
-`CBIR_PROFILE` cho phép chọn profile khác đã chuẩn bị; `-Baseline` chọn
-`foreground4-v1` với HOG gốc 9.864 chiều, tổng 14.568 chiều. CSDL mặc định là
-`data/foreground4_hogpca512.db`; baseline dùng `data/foreground4.db`.
+`CBIR_PROFILE` chọn profile khác đã chuẩn bị; `-Baseline` chọn `foreground4-v1`
+(HOG gốc 9.864 chiều, tổng 14.568 chiều).
 
-## Dữ liệu và nguồn ảnh
+## Cấu trúc theo khối kiến trúc
 
-- `data/dataset512-left/images512`: 831 ảnh RGB 512×512 của 10 loài.
-- 781 ảnh gallery; 50 query đã dùng để chọn cấu hình được coi là **validation**.
-- `data/dataset512-test/manifest-test.csv`: hồ sơ nguồn của tập 50 ảnh tách riêng.
-  Không được coi đây là một test độc lập mới nếu ảnh trùng các query validation.
-- `data/dataset512-left/manifest.csv`, `orientation-log.csv`, `quality-review.csv`,
-  `inventory.csv`, `ATTRIBUTION.html`, `AFHQ-NOTICE.txt`: giữ nguồn, giấy phép, checksum
-  và lịch sử chọn ảnh. Các hồ sơ cũ được giữ tại `data/provenance/previous-manifests`.
-- Mask gallery: `data/background_removed/foreground4-v1`; mask của 50 query cũ:
+Sơ đồ: `docs/architecture.html`. Mỗi thư mục là một khối; tầng trên gọi tầng dưới.
+
+```text
+frontend/                  GIAO DIỆN · templates/index.html, static/ (app.js, app.css, motion.*)
+backend/                   BACKEND (Python)
+  api/app.py               Web API Starlette: route, JSON, xử lý lỗi
+  services/                Điều phối: search_service, processing_service, gallery_service,
+                           normalization_service, ingestion, background_import, dataset_preparation
+  core/                    Xử lý ảnh thuần
+    preprocessing.py       EXIF, crop vuông, nền trắng, RGB 512
+    cutouts.py             Kiểm tra ảnh tách nền
+    features/              4 bộ mô tả: extractor, spatial (HOG, HSV), rootsift (VLAD), texture (Gabor)
+    similarity.py          Điểm từng nhóm, tổng có trọng số, xếp hạng top 5
+  learning/                Học từ gallery rồi đóng băng: pca, codebook, calibration(_preparation)
+  storage/                 Truy cập dữ liệu: repository, feature_storage (1 + 4 file SQLite)
+  common/                  Dùng chung: config, models, errors
+database/migrations/       CƠ SỞ DỮ LIỆU · schema SQLite
+animal_face_model/         MODEL AI · BiRefNet ONNX, chạy tiến trình riêng
+scripts/                   SCRIPT DÒNG LỆNH · chuẩn bị dữ liệu, học PCA, đánh giá, kiểm tra
+tests/                     pytest + node --test
+docs/                      Tài liệu: sơ đồ kiến trúc, báo cáo, đề bài
+data/                      Dữ liệu runtime (không đưa vào git)
+```
+
+## Cơ sở dữ liệu
+
+Mỗi profile có một file quản lý và bốn file vector, liên kết bằng `image_id` và `config_id`:
+
+| File | Dữ liệu |
+|---|---|
+| `data/foreground4_hogpca512.db` | Ảnh, loài, trạng thái duyệt, cấu hình, lịch sử tìm kiếm |
+| `data/foreground4_hogpca512_features/hog_pca.db` | HOG-PCA, 512 chiều |
+| `data/foreground4_hogpca512_features/spatial_hsv.db` | HSV theo vùng, 512 chiều |
+| `data/foreground4_hogpca512_features/rootsift_vlad.db` | RootSIFT–VLAD, 4.096 chiều |
+| `data/foreground4_hogpca512_features/gabor.db` | Gabor, 96 chiều |
+
+Thao tác ghi dùng một giao dịch SQLite trên cả năm file (ATTACH). Khi sao chép hệ thống
+cần giữ đủ file quản lý và thư mục đặc trưng; `Repository.backup_to` sao lưu trọn bộ.
+
+## Dữ liệu
+
+- `data/dataset512-left/images512/<loài>/`: 831 ảnh RGB 512×512 của 10 loài;
+  781 ảnh gallery, 50 ảnh validation dùng để chọn cấu hình.
+- Mask gallery: `data/background_removed/foreground4-v1`; mask validation:
   `data/background_removed-test/foreground4-v1`.
-- Manifest runtime: `data/manifests/foreground4_hogpca512_sources.csv` và
-  `foreground4_hogpca512_manifest.csv`. Chỉ gallery approved + active được truy hồi.
+- Manifest: `data/manifests/foreground4_hogpca512_sources.csv` (nguồn),
+  `..._manifest.csv` (đã nhập), `..._additions.csv` (ảnh thêm từ giao diện).
+
+## Pipeline chuẩn hóa ảnh trên giao diện
+
+Trang **Chuẩn hóa ảnh** chạy đúng pipeline mà ảnh gallery và ảnh truy vấn cùng dùng, hiển thị
+kết quả từng bước: sửa hướng EXIF → cắt vuông (vùng tự chọn hoặc giữa ảnh) → RGB 512 →
+tách nền BiRefNet → mặt nạ alpha → ghép nền trắng, kèm kích thước, tỉ lệ giữ lại và thời gian.
+Ảnh đã chuẩn hóa có thể thêm thẳng vào gallery với đúng vùng cắt đã chọn
+(`backend/services/normalization_service.py`, `POST /api/normalize`).
+
+Mỗi ảnh mới cần khoảng 20 giây tách nền vì mỗi lần gọi khởi động lại tiến trình mô hình;
+ảnh đã gặp được lấy từ bộ đệm mặt nạ nên gần như tức thì.
+
+## Quản lý gallery trên giao diện
+
+Mục **Quản lý gallery** cho phép:
+
+- Thêm ảnh từ máy (chọn ảnh, chọn thư mục hoặc kéo thả).
+- Quét thư mục gốc: chép ảnh vào `data/dataset512-left/images512/<loài>/` rồi bấm
+  **Quét thư mục**; tên thư mục con là tên loài.
+- Duyệt mask ảnh mới, xóa mềm và khôi phục ảnh.
+
+Ảnh mới dùng lại PCA, codebook và trọng số đã đóng băng nên không học lại và không làm
+thay đổi manifest nguồn. Ảnh trùng điểm ảnh với ảnh đã có (kể cả ảnh validation) bị chặn.
+Sau khi thêm hoặc xóa ảnh, kết quả `evaluate.py` sẽ khác số liệu đã báo cáo.
 
 ## Chuẩn bị dữ liệu
 
 Giữ `.venv`, `animal_face_model/.venv`, `animal_face_model/runtime-directml`, trọng số
-ONNX và `tmp/uv-python`: đây là các thành phần runtime. Cài bằng
-`scripts/bootstrap.ps1` và `animal_face_model/setup.ps1`. Model không tự chuyển sang CPU
-khi GPU DirectML lỗi.
-
-Nếu đã có model PCA/calibration đóng băng:
+ONNX và `tmp/uv-python` (trình thông dịch mà cả hai môi trường ảo dùng). Cài bằng
+`scripts/bootstrap.ps1` và `animal_face_model/setup.ps1`. Trọng số BiRefNet phải có
+SHA-256 `5600024376…`; bản gốc tải tại trang release v0.0.0 của rembg.
 
 ```powershell
 .venv/Scripts/python.exe scripts/prepare_dataset.py --action sources
 .venv/Scripts/python.exe scripts/prepare_dataset.py
 ```
 
-Khi dựng lại từ đầu, chuẩn bị baseline trước, sau đó học PCA từ gallery:
+Dựng lại từ đầu: chuẩn bị baseline trước, sau đó học PCA từ gallery:
 
 ```powershell
 $env:CBIR_PROFILE = 'foreground4-v1'
@@ -69,9 +125,7 @@ Remove-Item Env:CBIR_PROFILE
 .venv/Scripts/python.exe scripts/prepare_hog_pca.py
 ```
 
-Script PCA khảo sát 128/256/512 chiều trên validation và ghi lựa chọn ra báo cáo;
-không tự đổi profile mặc định khi khởi động. Không ghi đè model/calibration đã đóng băng
-khi dữ liệu gallery thay đổi; cần tạo phiên bản mới.
+Không ghi đè model/calibration đã đóng băng khi gallery gốc thay đổi; cần tạo profile mới.
 
 ## Đánh giá và kiểm tra
 
@@ -83,14 +137,8 @@ khi dữ liệu gallery thay đổi; cần tạo phiên bản mới.
 node --test tests/frontend_input.test.cjs tests/frontend_render.test.cjs
 ```
 
-P@5 cùng loài trên 50 validation của cấu hình bốn bộ là **82%**, Top-1 **96%** trong
-đối chứng đã có. Đây là kết quả validation; không phải cam kết chất lượng trên ảnh mới
-hoặc đánh giá tương đồng thị giác do con người chấm.
+P@5 cùng loài trên 50 ảnh validation là **82%**, Top-1 **96%**. Đây là kết quả
+validation, không phải cam kết chất lượng trên ảnh mới.
 
-Kết quả mới và kiểm tra đồng bộ được ghi tại
-`data/evaluation/foreground4-hogpca512-v1/`. Các tên run dùng tiền tố `ALL4_`.
-
-Các báo cáo, CSDL và thí nghiệm đã nghỉ dùng được gom vào
-`data/provenance/retired-artifacts-20261021.zip`; tệp làm việc cũ ở
-`retired-workfiles-20261021.zip`. Hai gói đã được kiểm tra checksum trước khi dọn bản rời.
-Đây là dữ liệu khôi phục lịch sử, không phải cấu hình đang chạy.
+Kết quả đánh giá, báo cáo nhập và bản sao lưu CSDL được ghi ở `../BTL_external/`
+(đổi bằng biến `CBIR_EXTERNAL_ROOT`), không thuộc cây mã nguồn.
