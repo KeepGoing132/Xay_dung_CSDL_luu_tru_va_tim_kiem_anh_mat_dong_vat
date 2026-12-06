@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from backend.common.config import AppConfig
 
 
+# Tính dHash 256 bit của ảnh: thu nhỏ xám rồi so sánh cặp điểm ảnh kề.
 def difference_hash(path: Path, size: int = 16) -> int:
     with Image.open(path) as image:
         gray = ImageOps.grayscale(ImageOps.exif_transpose(image))
@@ -27,6 +28,7 @@ def difference_hash(path: Path, size: int = 16) -> int:
     return value
 
 
+# Băm mọi ảnh trong manifest, tìm cặp gần trùng theo ngưỡng rồi ghi CSV.
 def main() -> None:
     parser = argparse.ArgumentParser(description="Báo cáo cặp ảnh gần trùng bằng dHash 256 bit")
     parser.add_argument("--manifest", type=Path, required=True)

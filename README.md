@@ -27,8 +27,8 @@ Mở `http://127.0.0.1:8000`. Dùng `-Port 8765` để đổi cổng, hoặc ch�
 .venv/Scripts/python.exe -m uvicorn backend.api.app:app --host 127.0.0.1 --port 8000
 ```
 
-`CBIR_PROFILE` chọn profile khác đã chuẩn bị; `-Baseline` chọn `foreground4-v1`
-(HOG gốc 9.864 chiều, tổng 14.568 chiều).
+`CBIR_PROFILE` chọn profile khác đã chuẩn bị. Bộ dữ liệu đang chạy chỉ giữ profile
+HOG-PCA512; database baseline HOG gốc đã được chuyển vào bản sao lưu.
 
 ## Cấu trúc theo khối kiến trúc
 
@@ -46,9 +46,9 @@ backend/                   BACKEND (Python)
     features/              4 bộ mô tả: extractor, spatial (HOG, HSV), rootsift (VLAD), texture (Gabor)
     similarity.py          Điểm từng nhóm, tổng có trọng số, xếp hạng top 5
   learning/                Học từ gallery rồi đóng băng: pca, codebook, calibration(_preparation)
-  storage/                 Truy cập dữ liệu: repository, feature_storage (1 + 4 file SQLite)
+  storage/                 Truy cập dữ liệu: repository, feature_storage (1 file SQLite)
   common/                  Dùng chung: config, models, errors
-database/migrations/       CƠ SỞ DỮ LIỆU · schema SQLite
+database/schema.sql        CƠ SỞ DỮ LIỆU · schema SQLite cố định cho bản demo
 animal_face_model/         MODEL AI · BiRefNet ONNX, chạy tiến trình riêng
 scripts/                   SCRIPT DÒNG LỆNH · chuẩn bị dữ liệu, học PCA, đánh giá, kiểm tra
 tests/                     pytest + node --test
@@ -58,18 +58,39 @@ data/                      Dữ liệu runtime (không đưa vào git)
 
 ## Cơ sở dữ liệu
 
-Mỗi profile có một file quản lý và bốn file vector, liên kết bằng `image_id` và `config_id`:
+Ứng dụng sử dụng một file **`data/foreground4_hogpca512.db`**, chứa:
 
-| File | Dữ liệu |
+| Bảng | Dữ liệu |
 |---|---|
-| `data/foreground4_hogpca512.db` | Ảnh, loài, trạng thái duyệt, cấu hình, lịch sử tìm kiếm |
-| `data/foreground4_hogpca512_features/hog_pca.db` | HOG-PCA, 512 chiều |
-| `data/foreground4_hogpca512_features/spatial_hsv.db` | HSV theo vùng, 512 chiều |
-| `data/foreground4_hogpca512_features/rootsift_vlad.db` | RootSIFT–VLAD, 4.096 chiều |
-| `data/foreground4_hogpca512_features/gabor.db` | Gabor, 96 chiều |
+| `species` | Danh sách loài |
+| `images` | Ảnh gallery, trạng thái duyệt và thông tin nguồn |
+| `feature_configurations` | Cấu hình bốn nhóm đặc trưng và tham số đã đóng băng |
+| `hog_pca_features` | Vector HOG-PCA512 |
+| `spatial_hsv_features` | Vector HSV vùng, 512 chiều |
+| `rootsift_vlad_features` | Vector RootSIFT–VLAD, 4.096 chiều |
+| `gabor_features` | Vector Gabor, 96 chiều |
+| `search_queries` | Lịch sử các lần tìm kiếm |
+| `search_results` | Top 5 ảnh và điểm của từng lần tìm |
+| `application_state` | Một dòng: `id=1`, `profile_name`, `gallery_revision` |
 
-Thao tác ghi dùng một giao dịch SQLite trên cả năm file (ATTACH). Khi sao chép hệ thống
-cần giữ đủ file quản lý và thư mục đặc trưng; `Repository.backup_to` sao lưu trọn bộ.
+Bản demo có đúng **10 bảng**, dùng schema cố định tại `database/schema.sql`.
+Tên bảng và cột dùng `snake_case`; index có dạng `idx_<bảng>_<cột>`, trigger có dạng
+`trg_<bảng>_<thời điểm>_<thao tác>_<mục đích>`.
+
+Mỗi ảnh có bốn vector trong bốn bảng riêng, liên kết bằng `image_id` và `config_id`.
+Giá trị JSON, chuẩn vector, cảnh báo và thời gian tạo được giữ nguyên.
+SQLite kiểm tra khóa ngoại và loại cấu hình của từng bảng đặc trưng.
+Ảnh và bốn vector được ghi trong cùng một giao dịch. `Repository.backup_to` sao lưu
+trọn bộ dữ liệu thành một file.
+
+Bộ đếm `application_state.gallery_revision` tăng khi ảnh, loài, cấu hình hoặc vector
+thay đổi, để cache gallery được nạp lại khi cần. Đọc gallery không trích lại đặc trưng.
+Thuật toán và các trọng số đã học không thay đổi.
+
+`scripts/init_db.py` tạo schema cho database mới hoặc chuyển bộ dữ liệu một bảng
+vector trước đây sang bốn bảng. Trước khi chuyển, database và file trọng số validation
+được nén vào `../BTL_external/database-backups/` (hoặc `CBIR_EXTERNAL_ROOT`). Dữ liệu được đối chiếu trước khi bỏ bảng cũ;
+chữ ký cache của bộ trọng số còn hợp lệ được cập nhật theo cấu trúc cache mới.
 
 ## Dữ liệu
 
@@ -116,7 +137,7 @@ SHA-256 `5600024376…`; bản gốc tải tại trang release v0.0.0 của remb
 .venv/Scripts/python.exe scripts/prepare_dataset.py
 ```
 
-Dựng lại từ đầu: chuẩn bị baseline trước, sau đó học PCA từ gallery:
+Chỉ khi cần học lại PCA từ đầu mới phải chuẩn bị baseline tạm thời:
 
 ```powershell
 $env:CBIR_PROFILE = 'foreground4-v1'
@@ -141,4 +162,8 @@ P@5 cùng loài trên 50 ảnh validation là **82%**, Top-1 **96%**. Đây là 
 validation, không phải cam kết chất lượng trên ảnh mới.
 
 Kết quả đánh giá, báo cáo nhập và bản sao lưu CSDL được ghi ở `../BTL_external/`
-(đổi bằng biến `CBIR_EXTERNAL_ROOT`), không thuộc cây mã nguồn.
+(đổi bằng biến `CBIR_EXTERNAL_ROOT`), không thuộc cây mã nguồn. Riêng bản sao lưu
+trước khi gộp và database baseline đã nghỉ dùng được giữ dạng ZIP trong
+`../BTL_external/database-backups/`. Bản gốc tài liệu lưu ở
+`../BTL_external/document-backups/`; các bản render và file làm việc tài liệu nằm
+ngoài project tại `../BTL_external/document-sync-20261206/`.

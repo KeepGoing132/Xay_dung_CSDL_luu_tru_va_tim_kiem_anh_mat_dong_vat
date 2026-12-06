@@ -28,17 +28,15 @@ def image_bytes(array: np.ndarray, mode: str | None = None) -> bytes:
 def app_config(tmp_path: Path) -> AppConfig:
     project = tmp_path / "project"
     data = project / "data"
-    migration_source = Path(__file__).resolve().parents[1] / "database" / "migrations" / "001_init.sql"
-    migration = project / "migrations" / "001_init.sql"
-    migration.parent.mkdir(parents=True)
-    migration.write_text(migration_source.read_text(encoding="utf-8"), encoding="utf-8")
-    for source in migration_source.parent.glob("[0-9][0-9][0-9]_*.sql"):
-        (migration.parent / source.name).write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
+    schema_source = Path(__file__).resolve().parents[1] / "database" / "schema.sql"
+    schema = project / "database" / "schema.sql"
+    schema.parent.mkdir(parents=True)
+    schema.write_text(schema_source.read_text(encoding="utf-8"), encoding="utf-8")
     config = AppConfig(
         project_root=project,
         data_root=data,
         db_path=data / "foreground4.db",
-        migration_path=migration,
+        schema_path=schema,
         bundle_name=BUNDLE_NAME,
     )
     config.ensure_runtime_dirs()

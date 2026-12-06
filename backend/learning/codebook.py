@@ -13,15 +13,18 @@ from ..common.errors import invalid
 from ..core.features.rootsift import dense_rootsift, fit_codebook
 
 
+# Trả đường dẫn tương đối tới artifact codebook VLAD của profile.
 def codebook_path(config: AppConfig) -> str:
     profile = BUNDLE_NAME if config.pca_components else config.bundle_name
     return f"calibration/{profile}/rootsift_codebook.json"
 
 
+# Liệt kê tên nhóm đặc trưng có cấu hình VLAD trong specs.
 def codebook_groups(specs: dict) -> list[str]:
     return [name for name, spec in specs.items() if isinstance(spec["parameters"].get("vlad"), dict)]
 
 
+# Đọc và kiểm tra artifact codebook VLAD; trả nội dung hoặc báo lỗi.
 def load_codebook(config: AppConfig, specs: dict) -> dict:
     if config.pca_components:
         config = config.for_profile(BUNDLE_NAME)
@@ -62,6 +65,7 @@ def with_codebook_specs(config: AppConfig, specs: dict) -> dict:
     return result
 
 
+# Băm nội dung từng ảnh thành bản ghi sha256 để tính hash gallery.
 def source_records_all(images: list[tuple[str, np.ndarray]]) -> list[dict]:
     return [{"sha256": sha256(np.ascontiguousarray(image).tobytes()).hexdigest()} for _, image in images]
 

@@ -12,6 +12,7 @@ from backend.common.config import AppConfig
 from backend.storage.repository import Repository
 
 
+# Ghi danh sách dict ra CSV; dừng nếu chưa có dữ liệu để xuất.
 def write_csv(path: Path, rows: list[dict[str, object]]) -> None:
     if not rows:
         raise SystemExit("Không có dữ liệu để xuất; hãy nhập vector trước (scripts/prepare_dataset.py)")
@@ -22,6 +23,7 @@ def write_csv(path: Path, rows: list[dict[str, object]]) -> None:
         writer.writerows(rows)
 
 
+# Xuất thống kê nhóm dữ liệu và thống kê đặc trưng vector ra các file CSV.
 def main() -> None:
     config = AppConfig.default()
     repository = Repository(config)

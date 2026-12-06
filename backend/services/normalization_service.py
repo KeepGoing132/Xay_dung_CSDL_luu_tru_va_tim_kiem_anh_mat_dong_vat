@@ -16,6 +16,7 @@ from .processing_service import DatasetProcessingService
 PREVIEW_SIZE = 512
 
 
+# Đổi ảnh PIL thành data URL PNG base64 để hiển thị trên giao diện.
 def data_url(image: Image.Image) -> str:
     preview = image.copy()
     preview.thumbnail((PREVIEW_SIZE, PREVIEW_SIZE))
@@ -25,13 +26,16 @@ def data_url(image: Image.Image) -> str:
 
 
 class NormalizationService:
+    # Khởi tạo service chuẩn hóa với cấu hình và service xử lý ảnh.
     def __init__(self, config: AppConfig, processing: DatasetProcessingService | None = None):
         self.config = config
         self.processing = processing or DatasetProcessingService(config)
 
+    # Chạy pipeline chuẩn hóa từng bước; trả ảnh và meta của mỗi bước.
     def run(self, payload: bytes, crop: CropBox | None = None) -> dict:
         steps, started = [], perf_counter()
 
+        # Ghi một bước vào danh sách kèm thời gian chạy và ảnh xem trước.
         def step(key, title, description, image, **meta):
             nonlocal started
             meta["ms"] = round((perf_counter() - started) * 1000, 1)

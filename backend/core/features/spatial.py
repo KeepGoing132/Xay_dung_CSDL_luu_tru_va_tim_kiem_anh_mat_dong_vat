@@ -4,6 +4,7 @@ from skimage import color
 from skimage.feature import hog
 
 
+# Tính bản đồ trọng số elliptic ưu tiên vùng trung tâm ảnh theo prior.
 def spatial_weights(shape, prior):
     height, width = shape[:2]
     y, x = np.mgrid[:height, :width]
@@ -14,6 +15,7 @@ def spatial_weights(shape, prior):
     falloff = .5 * (1 + np.cos(np.pi * np.minimum(radius, 1)))
     return prior["floor"] + (1 - prior["floor"]) * falloff
 
+# Sinh lần lượt các slice vùng lưới grid hàng nhân cột.
 def regions(shape, grid):
     h, w = shape[:2]
     for row in range(grid[0]):
@@ -21,6 +23,7 @@ def regions(shape, grid):
             yield (slice(row*h//grid[0], (row+1)*h//grid[0]),
                    slice(col*w//grid[1], (col+1)*w//grid[1]))
 
+# Histogram HSV có trọng số theo vùng, trả vector chuẩn hóa tổng bằng 1.
 def weighted_hsv(rgb, parameters, spatial=False):
     hsv = color.rgb2hsv(rgb.astype(np.float32) / 255.)
     weights = spatial_weights(rgb.shape, parameters["spatial_prior"])
@@ -32,6 +35,7 @@ def weighted_hsv(rgb, parameters, spatial=False):
     vector = np.concatenate(parts)
     return vector / vector.sum()
 
+# HOG đa tỉ lệ có trọng số không gian, chuẩn hóa L2, tùy chọn trả ảnh trực quan.
 def weighted_hog(rgb, parameters, visualize=False):
     gray = color.rgb2gray(rgb)
     prior = spatial_weights(rgb.shape, parameters["spatial_prior"])

@@ -26,6 +26,7 @@ class ProcessingCancelled(Exception):
     pass
 
 
+# Đọc dòng JSON hoàn chỉnh cuối cùng trong file tiến độ của model.
 def read_model_progress(path: Path) -> dict:
     raw = path.read_text(encoding="utf-8")
     # Ignore an in-progress append; read the last complete JSON event.
@@ -36,6 +37,7 @@ def read_model_progress(path: Path) -> dict:
 
 
 class DatasetProcessingService:
+    # Khởi tạo service xử lý, xác định thư mục mask, job và môi trường model.
     def __init__(self, config: AppConfig):
         self.config = config
         self.cutouts = config.data_root / "background_removed" / OFFICIAL_MASK_DIRECTORY
@@ -46,6 +48,7 @@ class DatasetProcessingService:
         self.model_python = self.model_script.parent / ".venv" / "Scripts" / "python.exe"
         self._query_lock = QUERY_MODEL_LOCK
 
+    # Đọc manifest nguồn, kiểm tra ảnh tồn tại; trả danh sách dòng dữ liệu.
     def sources(self) -> list[dict]:
         with self.config.source_manifest_path.open(encoding="utf-8-sig", newline="") as stream:
             rows = list(csv.DictReader(stream))
@@ -55,6 +58,7 @@ class DatasetProcessingService:
                 raise ValueError(f"Missing or invalid source: {row['relative_path']}")
         return rows
 
+    # Trả đường dẫn mask của ảnh nguồn; ảnh test tách sang thư mục riêng.
     def cutout_path(self, row: dict) -> Path:
         relative = self.config.resolve_data_path(row["relative_path"]).relative_to(self.config.source_root.resolve())
         root = self.test_cutouts if row.get("mask_split", row.get("split")) == "test" else self.cutouts
@@ -84,6 +88,7 @@ class DatasetProcessingService:
                 directory.rmdir()
         return {"moved": moved, "already_present": skipped}
 
+    # Trả đường dẫn file xem trước (ảnh gốc/mask) sau khi kiểm tra hợp lệ.
     def preview_path(self, source_id: int, kind: str) -> Path:
         rows = self.sources()
         if source_id < 0 or source_id >= len(rows) or kind not in {"original", "mask"}:
@@ -95,6 +100,7 @@ class DatasetProcessingService:
             raise FileNotFoundError(path)
         return path
 
+    # Dựng trang danh mục ảnh kèm trạng thái mask và CSDL để duyệt.
     def catalog(self, offset: int = 0, limit: int = 24, ready_only: bool = False) -> dict:
         if offset < 0 or limit < 1 or limit > 48:
             raise ValueError("Invalid review page")
@@ -122,6 +128,7 @@ class DatasetProcessingService:
                 "output_folder": self.config.relative_to_data(self.cutouts),
                 "database": self.config.relative_to_data(self.config.db_path), "image_size": self.config.image_size}
 
+    # Ghi quyết định duyệt mask vào CSDL và manifest, giữ hai nguồn đồng bộ.
     def review(self, source_ids: list[int], status: str, *, review_note: str | None = None) -> dict:
         rows = self.sources()
         note = "Background mask visually reviewed in the application" if review_note is None else review_note
@@ -167,6 +174,7 @@ class DatasetProcessingService:
             temporary.replace(manifest)
         return {"updated": len(decisions), "quality_status": status}
 
+    # Chạy tiến trình model tách nền có thể hủy; ghi log và báo lỗi kèm log.
     def _model(self, arguments: list[str], log: Path, cancelled: threading.Event) -> None:
         arguments = [*arguments, "--provider", "directml", "--threads", "2",
                      "--report-dir", str(self.config.external_root / 'model-reports' / self.config.bundle_name)]
@@ -189,6 +197,7 @@ class DatasetProcessingService:
                     process.terminate()
                     process.wait(timeout=15)
 
+    # Thực thi tác vụ tách nền/trích đặc trưng/pipeline, báo tiến độ qua callback.
     def run(self, action: str, limit: int | None, update, cancelled: threading.Event, job_id: str) -> dict:
         if not isinstance(action, str) or action not in {"remove_background", "extract_features", "pipeline"}:
             raise ValueError("Unsupported processing action")
@@ -206,6 +215,7 @@ class DatasetProcessingService:
             update(phase="remove_background", completed=0, total=min(limit or len(rows), len(rows)))
             stopped = threading.Event()
 
+            # Vòng lặp nền đọc tiến độ model và đẩy cập nhật cho job tới khi dừng.
             def watch():
                 previous = None
                 while not stopped.wait(0.5):
@@ -238,6 +248,7 @@ class DatasetProcessingService:
                 raise ProcessingCancelled()
             update(phase="extract_features", completed=0, total=0)
 
+            # Callback nhận tiến độ nhập, chuyển tiếp cho job và dừng khi bị hủy.
             def importing(completed, total, source, created, skipped, failed):
                 if cancelled.is_set():
                     raise ProcessingCancelled()
@@ -250,6 +261,7 @@ class DatasetProcessingService:
                                            allow_partial=limit is not None, progress=importing, limit=limit)
         return result
 
+    # Tách nền ảnh truy vấn, cache mask theo hash; trả bytes PNG cutout.
     def query_cutout(self, payload: bytes, crop=None) -> bytes:
         # Normalize the query to the same 512 canvas used by the source gallery.
         source = preprocess_image(payload, crop, preprocess_version=SOURCE_PREPROCESS_VERSION)
@@ -275,6 +287,7 @@ class DatasetProcessingService:
 
 class ProcessingJobs:
     """One local background job at a time; status survives browser refresh."""
+    # Khởi tạo bộ quản lý job, đánh dấu job đang chạy là gián đoạn khi khởi động lại.
     def __init__(self, service: DatasetProcessingService):
         self.service = service
         self._lock = threading.RLock()
@@ -288,12 +301,14 @@ class ProcessingJobs:
                 job.update(status="interrupted", error="Server restarted; run again to resume validated images")
                 self._save(job)
 
+    # Ghi trạng thái job ra file JSON tạm rồi thay thế file chính.
     def _save(self, job: dict) -> None:
         destination = self.service.jobs_root / f"job-{job['job_id']}.json"
         temporary = destination.with_suffix(".tmp")
         temporary.write_text(json.dumps(job, ensure_ascii=False, indent=2), encoding="utf-8")
         temporary.replace(destination)
 
+    # Trả ảnh chụp job đang chạy, hoặc file job mới nhất trên đĩa.
     def latest(self) -> dict | None:
         with self._lock:
             if self._active:
@@ -301,10 +316,12 @@ class ProcessingJobs:
             paths = sorted(self.service.jobs_root.glob("job-*.json"), key=lambda path: path.stat().st_mtime_ns)
             return json.loads(paths[-1].read_text(encoding="utf-8")) if paths else None
 
+    # True nếu worker xử lý nền đang chạy.
     @property
     def busy(self) -> bool:
         return self._worker is not None and self._worker.is_alive()
 
+    # Tạo job mới và chạy worker nền; trả ảnh chụp trạng thái ban đầu.
     def start(self, action: str, limit: int | None = None) -> dict:
         if not isinstance(action, str) or action not in {"remove_background", "extract_features", "pipeline"}:
             raise ValueError("Unsupported action")
@@ -324,7 +341,9 @@ class ProcessingJobs:
             self._worker.start()
             return snapshot
 
+    # Thân worker: chạy tác vụ rồi ghi trạng thái hoàn tất/hủy/lỗi.
     def _run(self):
+        # Cập nhật trạng thái job trong bộ nhớ và lưu ngay xuống file.
         def update(**changes):
             with self._lock:
                 self._active.update(changes)
@@ -341,10 +360,12 @@ class ProcessingJobs:
         finally:
             update(finished_at=datetime.now(timezone.utc).isoformat())
 
+    # Phát tín hiệu hủy job đang chạy; trả trạng thái mới nhất.
     def cancel(self) -> dict | None:
         self._cancelled.set()
         return self.latest()
 
+    # Hủy job hiện tại và chờ worker kết thúc tối đa 5 giây.
     def shutdown(self):
         self._cancelled.set()
         if self._worker:

@@ -37,6 +37,7 @@ MAX_SCAN_ITEMS = 200
 _MANIFEST_LOCK = threading.Lock()
 
 
+# Đọc manifest ảnh thêm; trả danh sách dòng hoặc rỗng nếu chưa có.
 def read_additions(path: Path) -> list[dict]:
     if not path.is_file():
         return []
@@ -44,6 +45,7 @@ def read_additions(path: Path) -> list[dict]:
         return list(csv.DictReader(stream))
 
 
+# Chuẩn hóa tên loài và kiểm tra hợp lệ; trả tên đã chuẩn hóa.
 def normalize_species(name) -> str:
     if not isinstance(name, str):
         raise invalid("INVALID_SPECIES", "Hãy chọn hoặc nhập tên loài")
@@ -54,15 +56,18 @@ def normalize_species(name) -> str:
 
 
 class GalleryService:
+    # Khởi tạo service gallery với cấu hình, repository và service xử lý.
     def __init__(self, config: AppConfig, repository: Repository, processing: DatasetProcessingService | None = None):
         self.config = config
         self.repository = repository
         self.processing = processing or DatasetProcessingService(config)
 
+    # Thư mục lưu ảnh RGB 512 của các ảnh thêm từ giao diện.
     @property
     def images_root(self) -> Path:
         return self.config.data_root / "gallery_additions" / "images512"
 
+    # Thư mục lưu mask nền của ảnh thêm từ giao diện.
     @property
     def cutouts_root(self) -> Path:
         return self.config.data_root / "background_removed" / "additions" / OFFICIAL_MASK_DIRECTORY
@@ -77,6 +82,7 @@ class GalleryService:
                 known.update(row["pixel_sha256"] for row in csv.DictReader(stream) if row.get("pixel_sha256"))
         return known
 
+    # Dựng trang danh sách ảnh gallery kèm loài, trạng thái và số đếm.
     def listing(self, view: str = "active", species: str | None = None, offset: int = 0, limit: int = 24) -> dict:
         if offset < 0 or limit < 1 or limit > 48:
             raise ValueError("Invalid gallery page")
@@ -95,6 +101,7 @@ class GalleryService:
         return {"view": view, "species_filter": species, "total": total, "offset": offset, "limit": limit,
                 "items": items, "counts": self.repository.gallery_counts(), "species": self.repository.species_names()}
 
+    # Trả đường dẫn file ảnh đã xử lý hoặc mask theo image_id.
     def image_path(self, image_id: int, kind: str) -> Path:
         if kind not in {"processed", "cutout"}:
             raise ValueError("Invalid image kind")
@@ -111,6 +118,7 @@ class GalleryService:
         """Thư mục ảnh gốc; mỗi thư mục con cấp 1 là một loài (images512/<loài>/ảnh)."""
         return self.config.source_root
 
+    # Tập đường dẫn ảnh đã biết trong manifest nguồn và manifest ảnh thêm.
     def _known_scan_paths(self) -> set[str]:
         known = set()
         if self.config.source_manifest_path.is_file():
@@ -119,6 +127,7 @@ class GalleryService:
         known.update(row["scanned_from"] for row in read_additions(self.config.additions_manifest_path) if row.get("scanned_from"))
         return known
 
+    # Kiểm tra đường dẫn nằm trong thư mục ảnh gốc; trả Path hợp lệ.
     def _scan_file(self, relative: str) -> Path:
         path = self.config.resolve_data_path(relative)
         if not path.is_relative_to(self.scan_root.resolve()) or path.suffix.lower() not in SCAN_EXTENSIONS or not path.is_file():
@@ -159,6 +168,7 @@ class GalleryService:
             items.append(item)
         return {"folder": self.config.relative_to_data(self.scan_root), "total": len(found), "items": items}
 
+    # Trả đường dẫn ảnh xem trước đã kiểm tra cho mục quét được.
     def scan_preview(self, relative: str) -> Path:
         return self._scan_file(relative)
 
@@ -204,6 +214,7 @@ class GalleryService:
             raise invalid("INVALID_IMAGE", f"Mỗi lần gửi tối đa {MAX_FILES_PER_REQUEST} ảnh")
         return self._add_entries([{"filename": name, "payload": payload, "crop": crop} for name, payload in files], species)
 
+    # Chuẩn hóa ảnh, chặn trùng, tách nền rồi nhập CSDL; trả kết quả và lỗi.
     def _add_entries(self, entries: list[dict], species: str) -> dict:
         species = normalize_species(species)
         self.repository.ensure_bundle()  # Báo lỗi sớm nếu chưa có calibration/codebook/PCA đóng băng.
@@ -268,6 +279,7 @@ class GalleryService:
             except (OSError, ValueError) as exc:
                 item["error"] = invalid("BACKGROUND_FAILED", "Mask tách nền không hợp lệ", reason=str(exc))
 
+    # Nhập ảnh đã có mask vào CSDL và ghi manifest; trả thông tin ảnh.
     def _ingest(self, item: dict, species: str) -> dict:
         if "error" in item:
             raise item["error"]
@@ -294,6 +306,7 @@ class GalleryService:
                 "image_url": f"/api/gallery/image/{image_id}/processed",
                 "cutout_url": f"/api/gallery/image/{image_id}/cutout"}
 
+    # Ghi đè manifest ảnh thêm qua file tạm rồi thay thế, giữ header đồng bộ.
     def _write_additions(self, rows: list[dict]) -> None:
         # Ghi lại toàn bộ file (nhỏ) để header luôn theo ADDITION_FIELDS hiện hành.
         path = self.config.additions_manifest_path
@@ -305,6 +318,7 @@ class GalleryService:
             writer.writerows({key: row.get(key) or "" for key in ADDITION_FIELDS} for row in rows)
         temporary.replace(path)
 
+    # Thêm một dòng vào manifest ảnh thêm dưới khóa chống ghi đồng thời.
     def _append_manifest(self, row: dict) -> None:
         with _MANIFEST_LOCK:
             self._write_additions([*read_additions(self.config.additions_manifest_path), row])

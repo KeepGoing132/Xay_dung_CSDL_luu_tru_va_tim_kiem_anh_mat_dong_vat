@@ -22,6 +22,7 @@ from backend.common.config import BACKGROUND_MODEL_SHA256 as MODEL_SHA256, OFFIC
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
 
 
+# Trả đường dẫn tương đối trong thư mục data hoặc tên file để báo cáo.
 def display_path(path: Path) -> str:
     try:
         return path.resolve().relative_to(ROOT / "data").as_posix()
@@ -29,6 +30,7 @@ def display_path(path: Path) -> str:
         return path.name
 
 
+# Dựng phiên ONNX DirectML/CPU cho BiRefNet, kiểm tra checksum và version.
 def create_session(threads: int, provider: str = "cpu"):
     model = MODEL_DIR / "birefnet-general-lite.onnx"
     if not model.is_file():
@@ -65,6 +67,7 @@ def create_session(threads: int, provider: str = "cpu"):
     return new_session("birefnet-general-lite", providers=["CPUExecutionProvider"])
 
 
+# Tách nền một ảnh, lưu PNG nguyên tử và trả metadata kèm checksum.
 def process_image(source: Path, destination: Path, session) -> dict:
     from rembg import remove
 
@@ -103,6 +106,7 @@ def process_image(source: Path, destination: Path, session) -> dict:
     }
 
 
+# Điểm vào CLI: kiểm tra tham số, chạy tách nền hàng loạt, ghi báo cáo JSON.
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, required=True, help="Image or directory (recursive)")

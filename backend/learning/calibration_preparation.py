@@ -13,6 +13,7 @@ from ..common.models import BundleConfig, FeatureConfig
 from ..core.preprocessing import preprocess_image
 from .pca import attach_projection, with_pca_specs
 
+# Dựng BundleConfig cho các descriptor và gắn model PCA đã đóng băng.
 def descriptor_bundle(config, specs):
     groups = {name: FeatureConfig(i, spec["name"], spec["feature_type"], spec["dimension"],
                                  spec["parameters"], config.preprocess_version)
@@ -20,6 +21,7 @@ def descriptor_bundle(config, specs):
     return attach_projection(config, BundleConfig.from_configs(config.bundle_name, groups))
 
 
+# Tiền xử lý và trích đặc trưng một ảnh gallery; trả hash kèm vector.
 def _calibration_row(job):
     config, specs, row = job
     try:
@@ -31,6 +33,7 @@ def _calibration_row(job):
         raise ValueError(f"Calibration failed: {row['relative_path']}: {exc}") from exc
 
 
+# Đọc và tiền xử lý một ảnh gallery; trả đường dẫn kèm mảng RGB.
 def _gallery_image(job):
     config, row = job
     payload = config.resolve_data_path(row["relative_path"]).read_bytes()
@@ -52,6 +55,7 @@ def prepare_codebook(config, specs, gallery, workers=1):
     return fit_codebook_artifact(config, specs, images)
 
 
+# Fit calibration gallery-only, tái dùng artifact cũ nếu gallery không đổi.
 def prepare_calibration(config, rows, minimum_gallery=500, workers=1):
     specs = feature_specs_for(config.bundle_name, config.preprocess_version)
     path = calibration_path(config)
@@ -91,6 +95,7 @@ def prepare_calibration(config, rows, minimum_gallery=500, workers=1):
     vectors = {key: [] for key in specs}
     seen_pixels = set()
     jobs = [(config, specs, row) for row in gallery]
+    # Thu kết quả trích song song, chặn pixel trùng và báo tiến độ định kỳ.
     def collect(results):
         for index, (pixel_hash, computed) in enumerate(results, 1):
             if pixel_hash in seen_pixels:

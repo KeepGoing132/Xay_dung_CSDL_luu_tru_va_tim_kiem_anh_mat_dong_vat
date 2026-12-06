@@ -19,6 +19,7 @@ MODEL_PYTHON = Path("animal_face_model/.venv/Scripts/python.exe")
 MODEL_SCRIPT = Path("animal_face_model/remove_background.py")
 
 
+# Tính khóa cache theo model+pipeline, trả về khóa hex và ảnh RGB PNG đã tiền xử lý.
 def query_cache_key(payload: bytes, crop) -> tuple[str, bytes]:
     source = preprocess_image(payload, crop, preprocess_version=SOURCE_PREPROCESS_VERSION)
     rgb_png = encode_processed_png(source)
@@ -26,6 +27,7 @@ def query_cache_key(payload: bytes, crop) -> tuple[str, bytes]:
     return key, rgb_png
 
 
+# Tách nền trước các ảnh query còn thiếu và ghi vào cache pipeline truy vấn.
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", type=Path, required=True)

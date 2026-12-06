@@ -31,11 +31,13 @@ REQUIRED_COLUMNS = {
 
 
 class IngestionService:
+    # Khởi tạo service nhập với cấu hình, repository và cache đặc trưng.
     def __init__(self, config: AppConfig, repository: Repository, features_by_sha=None):
         self.config = config
         self.repository = repository
         self.features_by_sha = features_by_sha
 
+    # Đọc tọa độ crop từ dòng manifest; trả CropBox hoặc None.
     @staticmethod
     def _crop_from_row(row: dict[str, str]) -> CropBox | None:
         values = [row.get("crop_x", "").strip(), row.get("crop_y", "").strip(), row.get("crop_size", "").strip()]
@@ -48,6 +50,7 @@ class IngestionService:
         except ValueError as exc:
             raise invalid("INVALID_CROP", "Tọa độ crop phải là số nguyên") from exc
 
+    # Đọc manifest CSV, kiểm tra cột bắt buộc rồi nhập từng dòng.
     def import_manifest(self, manifest_path: Path, progress: Callable | None = None) -> ImportSummary:
         with manifest_path.open("r", encoding="utf-8-sig", newline="") as stream:
             reader = csv.DictReader(stream)
@@ -57,6 +60,7 @@ class IngestionService:
             rows = list(reader)
         return self.import_rows(rows, progress)
 
+    # Nhập từng dòng: kiểm tra, tiền xử lý, trích đặc trưng, lưu; trả tổng kết.
     def import_rows(self, rows: list[dict], progress: Callable | None = None) -> ImportSummary:
         bundle = self.repository.ensure_bundle()
         errors: list[ImportErrorRecord] = []
@@ -143,6 +147,7 @@ class IngestionService:
         )
 
 
+# Tiền xử lý một dòng và trích đặc trưng; trả hash ảnh kèm vector.
 def _extract_import_row(job):
     config, bundle, row = job
     path = config.resolve_data_path(row["relative_path"])

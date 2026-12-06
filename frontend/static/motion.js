@@ -24,15 +24,18 @@
   try { userPaused = localStorage.getItem("faunafind-motion-paused") === "true"; }
   catch { /* Motion still works when browser storage is unavailable. */ }
 
+  // Chạy animation trên phần tử và theo dõi để có thể hủy sau.
   function animate(element, keyframes, options) {
     if (!enabled || !element?.animate || document.hidden) return;
     const animation = element.animate(keyframes, options);
     animations.add(animation);
+    // Gỡ animation khỏi danh sách theo dõi khi kết thúc hoặc bị hủy.
     const release = () => animations.delete(animation);
     animation.addEventListener("finish", release, { once: true });
     animation.addEventListener("cancel", release, { once: true });
   }
 
+  // Gán độ trễ tăng dần cho các cột biểu đồ rồi bật hiệu ứng.
   function animateCharts(root) {
     root.querySelectorAll(".contribution-chart, .species-chart, #hsv-chart").forEach((chart) => {
       chart.querySelectorAll(".stack-bar, .hsv-bin, .species-bar i").forEach((bar, index) => {
@@ -51,6 +54,7 @@
     });
   }, { threshold: .06 }) : null;
 
+  // Gắn hiệu ứng xuất hiện dần cho các khối trong vùng chỉ định.
   function reveal(root = document) {
     const selector = ".page-intro > div, .section-header, .panel, .stat-card, .result-card, .method-flow, .method-card, .method-note, .mask-review-card, .config-item, .metric, .analysis-card, .feature-details, .history-item";
     root.querySelectorAll(selector).forEach((element, index) => {
@@ -67,6 +71,7 @@
     animateCharts(root);
   }
 
+  // Chạy hiệu ứng chuyển cảnh khi mở một trang.
   function enter(view) {
     if (!view) return;
     reveal(view);
@@ -82,6 +87,7 @@
     animateCharts(view);
   }
 
+  // Bắn các tia sáng nhỏ từ tọa độ cho trước như phản hồi trực quan.
   function burst(x, y, amount = 14) {
     if (!enabled || !bursts || document.hidden) return;
     const colors = ["#ffba79", "#9a8aff", "#76b7ff", "#8ae9b7", "#ff8ba6"];
@@ -104,6 +110,7 @@
     }
   }
 
+  // Ăn mừng kết quả tìm kiếm bằng tia sáng quanh thẻ đầu tiên.
   function celebrate(root) {
     reveal(root);
     const card = root.querySelector(".result-card");
@@ -117,6 +124,7 @@
     }, rect.top > innerHeight ? 650 : 300);
   }
 
+  // Cấp lại kích thước canvas nền và tạo lại các hạt theo màn hình.
   function resize() {
     if (!context) return;
     width = innerWidth;
@@ -134,6 +142,7 @@
     }));
   }
 
+  // Vẽ và cập nhật chuyển động của các hạt trên canvas nền.
   function draw(time) {
     frame = 0;
     if (!enabled || document.hidden || !context) return;
@@ -164,11 +173,13 @@
     if (halo && pointer.active) halo.style.transform = `translate3d(${pointer.x - 230}px,${pointer.y - 230}px,0)`;
   }
 
+  // Bỏ trạng thái nghiêng của thẻ đang được trỏ chuột.
   function clearHover() {
     hovered?.classList.remove("is-hovered");
     hovered = null;
   }
 
+  // Đồng bộ trạng thái bật/tắt animation theo cài đặt và tab.
   function syncMotion() {
     enabled = !userPaused && !reduced.matches;
     body.classList.toggle("motion-paused", !enabled);

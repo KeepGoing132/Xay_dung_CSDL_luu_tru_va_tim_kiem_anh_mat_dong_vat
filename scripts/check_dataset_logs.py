@@ -11,15 +11,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from backend.common.config import AppConfig
 
 
+# Đọc file CSV log thành danh sách dict theo tên cột.
 def load(path: Path) -> list[dict]:
     with path.open(encoding="utf-8-sig", newline="") as stream:
         return list(csv.DictReader(stream))
 
 
+# Băm nội dung tệp theo SHA-256, trả về chuỗi hex để so khớp checksum.
 def sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+# Băm điểm ảnh RGB sau giải mã, trả về SHA-256 hex để so khớp ảnh.
 def sha256_pixels(path: Path) -> str:
     from PIL import Image
 
@@ -27,6 +30,7 @@ def sha256_pixels(path: Path) -> str:
         return hashlib.sha256(image.convert("RGB").tobytes()).hexdigest()
 
 
+# Đối chiếu ảnh với manifest, orientation-log, inventory, runtime manifest và ATTRIBUTION; trả về danh sách lỗi.
 def check(config) -> list[str]:
     problems: list[str] = []
     root = config.data_root / "dataset512-left"
@@ -105,6 +109,7 @@ def check(config) -> list[str]:
     return problems
 
 
+# Chạy kiểm tra đồng bộ dữ liệu và thoát mã 1 nếu phát hiện lỗi.
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--quiet", action="store_true")

@@ -23,10 +23,12 @@ from backend.core.preprocessing import preprocess_image
 from backend.storage.repository import Repository
 from backend.core.similarity import normalize_weights, compare_features, rank_scored_candidates
 
+# Tính phân vị 95 của danh sách giá trị; trả về rỗng nếu không có dữ liệu.
 def percentile95(values):
     return float(np.percentile(values, 95)) if values else ""
 
 
+# Kiểm tra query không trùng gallery, không lặp và đã được duyệt; lỗi thì ném ngoại lệ.
 def validate_query_split(rows, records):
     if not rows:
         raise ValueError("The requested evaluation split is empty")
@@ -97,6 +99,7 @@ def load_query_originals(config, manifest_path):
     return originals
 
 
+# Chạy nhiều bộ trọng số trên cùng tập query, trả về dòng per-query và metrics tổng hợp.
 def evaluate_runs(rows, runs, config, bundle, candidates, gallery_pixel_hashes=(), gallery_byte_hashes=(),
                   originals=None):
     per_query_rows = []
@@ -174,6 +177,7 @@ def evaluate_runs(rows, runs, config, bundle, candidates, gallery_pixel_hashes=(
     return per_query_rows, metrics
 
 
+# Ghi danh sách dict ra CSV UTF-8 BOM; lỗi nếu không có dòng nào.
 def write_csv(path, rows):
     if not rows:
         raise ValueError(f"No rows to write: {path}")
@@ -183,6 +187,7 @@ def write_csv(path, rows):
         writer.writerows(rows)
 
 
+# Điều phối đánh giá truy hồi: nạp gallery, chạy các run, chọn trọng số và ghi báo cáo.
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", choices=list(PROFILE_SETTINGS))

@@ -88,9 +88,9 @@ def test_database_accepts_only_the_four_supported_feature_types(app_config):
     repo.create_schema()
     with repo.connect() as db:
         for name in ('HOG', 'SPATIAL_HSV', 'ROOTSIFT_VLAD', 'GABOR'):
-            db.execute("INSERT INTO feature_configs(name,feature_type,dimension,parameters_json,preprocess_version) VALUES (?,?,1,'{}','fixture')", (name, name))
+            db.execute("INSERT INTO feature_configurations(name,feature_type,dimension,parameters_json,preprocess_version) VALUES (?,?,1,'{}','fixture')", (name, name))
         with pytest.raises(sqlite3.IntegrityError):
-            db.execute("INSERT INTO feature_configs(name,feature_type,dimension,parameters_json,preprocess_version) VALUES ('extra','UNKNOWN',1,'{}','fixture')")
+            db.execute("INSERT INTO feature_configurations(name,feature_type,dimension,parameters_json,preprocess_version) VALUES ('extra','UNKNOWN',1,'{}','fixture')")
         assert db.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
         assert not db.execute('PRAGMA foreign_key_check').fetchall()
 
@@ -176,7 +176,7 @@ def test_import_search_history_cache_and_missing_files(ready,monkeypatch):
     assert len(search.load_gallery()[0].candidates)==5
     with repo.connect() as db:
         config_id=next(iter(repo.ensure_bundle().config_ids.values()))
-        db.execute("UPDATE feature_hog.image_features SET vector_json='[0]' WHERE image_id=1 AND config_id=?",(config_id,));db.commit()
+        db.execute("UPDATE hog_pca_features SET vector_json='[0]' WHERE image_id=1 AND config_id=?",(config_id,));db.commit()
     assert len(search.load_gallery()[0].candidates)==4
 
 
@@ -250,7 +250,7 @@ def test_new_database_page_does_not_claim_retrieval_ready(app_config,monkeypatch
         assert not stats['acceptance_ready'] and not stats['calibration_ready']
     with repo.connect() as db:
         with pytest.raises(sqlite3.IntegrityError):
-            db.execute("INSERT INTO feature_configs(name,feature_type,dimension,parameters_json,preprocess_version) VALUES ('bad','HSV',1,'{}','x')")
+            db.execute("INSERT INTO feature_configurations(name,feature_type,dimension,parameters_json,preprocess_version) VALUES ('bad','HSV',1,'{}','x')")
 
 
 def test_same_group_siblings_survive_import(app_config):

@@ -1,1 +1,1 @@
-"""Tầng truy cập dữ liệu: Repository và các CSDL vector SQLite."""
+"""Tầng truy cập dữ liệu: Repository và một CSDL SQLite."""

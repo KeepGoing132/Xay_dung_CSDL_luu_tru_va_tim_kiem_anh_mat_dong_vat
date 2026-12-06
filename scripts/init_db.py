@@ -7,14 +7,13 @@ from backend.common.config import AppConfig
 from backend.storage.repository import Repository
 
 
+# Tạo thư mục runtime và schema CSDL, in đường dẫn file dữ liệu.
 def main() -> None:
     config = AppConfig.default()
     config.ensure_runtime_dirs()
     repository = Repository(config)
     repository.create_schema()
     print(f"Database: {config.db_path}")
-    for feature, path in config.feature_db_paths.items():
-        print(f"{feature}: {path}")
     print("Schema ready; run scripts/prepare_dataset.py before retrieval")
 
 

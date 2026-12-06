@@ -7,6 +7,7 @@ from .rootsift import extract_rootsift_vlad
 from .spatial import weighted_hog, weighted_hsv
 from .texture import extract_gabor
 
+# Kiểm tra ảnh RGB uint8 đúng kích thước và phiên bản tiền xử lý khớp bundle.
 def _validate_input(image: ProcessedImage, config: BundleConfig) -> None:
     size = preprocessing_size(config.preprocess_version)
     if image.rgb.shape != (size, size, 3) or image.rgb.dtype != np.uint8:
@@ -24,15 +25,18 @@ def _validate_input(image: ProcessedImage, config: BundleConfig) -> None:
             bundle_version=config.preprocess_version,
         )
 
+# Trích đặc trưng HOG có trọng số vị trí, tùy chọn trả ảnh trực quan hóa.
 def extract_hog(rgb, *, visualize=False, parameters=None):
     return weighted_hog(rgb, parameters or FEATURE_SPECS["hog"]["parameters"], visualize)
 
+# Trích histogram HSV theo vùng với trọng số không gian.
 def extract_spatial_hsv(rgb, parameters=None):
     return weighted_hsv(rgb, parameters or FEATURE_SPECS["spatial_hsv"]["parameters"], spatial=True)
 
 EXTRA_EXTRACTORS = {"spatial_hsv": extract_spatial_hsv, "gabor": extract_gabor,
                     "rootsift_vlad": extract_rootsift_vlad}
 
+# Trích toàn bộ vector đặc trưng theo cấu hình bundle và kiểm tra tính hợp lệ.
 def extract_features(image: ProcessedImage, config: BundleConfig) -> FeatureBundle:
     _validate_input(image, config)
     vectors: dict[str, np.ndarray] = {}

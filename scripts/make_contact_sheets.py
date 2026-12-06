@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from backend.common.config import AppConfig
 
 
+# Tạo các contact sheet JPEG chia lưới ảnh của một split để duyệt trực quan.
 def main() -> None:
     parser = argparse.ArgumentParser(description="Tạo contact sheet để duyệt trực quan manifest ảnh")
     parser.add_argument("--manifest", type=Path)

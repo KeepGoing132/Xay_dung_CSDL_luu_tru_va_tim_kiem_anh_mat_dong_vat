@@ -19,12 +19,14 @@ MIN_TEST_PER_SPECIES = 4
 MAX_TEST_PER_SPECIES = 5
 
 
+# Đọc CSV manifest, trả về tên cột và danh sách dòng dữ liệu.
 def load(path: Path) -> tuple[list[str], list[dict]]:
     with path.open(encoding="utf-8-sig", newline="") as stream:
         reader = csv.DictReader(stream)
         return list(reader.fieldnames or []), list(reader)
 
 
+# Ghi manifest CSV qua file tạm (CRLF) rồi thay thế file đích nguyên tử.
 def write(path: Path, fields: list[str], rows: list[dict]) -> None:
     temporary = path.with_suffix(".tmp")
     with temporary.open("w", encoding="utf-8", newline="") as stream:
@@ -34,10 +36,12 @@ def write(path: Path, fields: list[str], rows: list[dict]) -> None:
     temporary.replace(path)
 
 
+# Tính khóa xếp hạng tất định sha256(seed|loài|đường dẫn) cho một dòng ảnh.
 def rank(seed: str, row: dict) -> str:
     return sha256(f"{seed}|{row['species_name']}|{row['relative_path']}".encode("utf-8")).hexdigest()
 
 
+# Trả về tập group_id chỉ chứa đúng một ảnh, tránh tách nhóm nguồn qua split.
 def singleton_groups(rows: list[dict]) -> set[str]:
     counts: dict[str, int] = {}
     for row in rows:
@@ -45,6 +49,7 @@ def singleton_groups(rows: list[dict]) -> set[str]:
     return {group for group, count in counts.items() if count == 1}
 
 
+# Chọn ảnh test mỗi loài theo thứ hạng tất định, gán split và trả về chọn lựa cùng danh sách promoted.
 def assign(rows, *, seed, per_species, approve_reviewed, present:
            set[str] | None = None):
     promoted = []
@@ -86,6 +91,7 @@ def assign(rows, *, seed, per_species, approve_reviewed, present:
     return selection, promoted
 
 
+# Tổng hợp báo cáo JSON: số ảnh gallery/test theo loài và danh sách test đã chọn.
 def report(rows, selection, promoted, *, seed, per_species, source):
     counts: dict[str, dict[str, int]] = {}
     for row in rows:
@@ -100,6 +106,7 @@ def report(rows, selection, promoted, *, seed, per_species, source):
     }
 
 
+# Kiểm tra bất biến manifest: trùng đường dẫn, số ảnh test mỗi loài, group vượt split và khớp manifest nguồn.
 def check(config, *, per_species_range=(MIN_TEST_PER_SPECIES, MAX_TEST_PER_SPECIES)) -> list[str]:
     problems: list[str] = []
     _, rows = load(config.data_root / "dataset512-left/manifest.csv")
@@ -149,6 +156,7 @@ def check(config, *, per_species_range=(MIN_TEST_PER_SPECIES, MAX_TEST_PER_SPECI
     return problems
 
 
+# Sao tập test ra thư mục ngoài kèm manifest và README, trả về thống kê đã copy.
 def export(config, output: Path, *, fields: list[str] | None = None,
            rows: list[dict] | None = None) -> dict:
     manifest = config.data_root / "dataset512-left/manifest.csv"
@@ -193,6 +201,7 @@ def export(config, output: Path, *, fields: list[str] | None = None,
             "manifest": config.relative_to_data(output / "manifest-test.csv")}
 
 
+# Thực thi lệnh con apply/check/export của công cụ tách tập dữ liệu.
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--action", choices=["apply", "check", "export"], default="apply")

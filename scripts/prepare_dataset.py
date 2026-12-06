@@ -12,6 +12,7 @@ from backend.common.config import AppConfig
 from backend.services.processing_service import DatasetProcessingService
 
 
+# Dựng manifest nguồn chuẩn từ manifest di động, kiểm tra checksum và đường dẫn an toàn.
 def prepare_sources(config):
     portable = config.data_root / "dataset512-left/manifest.csv"
     with portable.open(encoding="utf-8-sig", newline="") as stream:
@@ -64,6 +65,7 @@ def prepare_codebook_only(config):
             "descriptors": artifact["n_descriptors"], "clusters": artifact["settings"]["clusters"]}
 
 
+# Chạy lần lượt chuẩn bị nguồn, codebook hoặc pipeline tách nền/trích đặc trưng.
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--action", choices=["sources", "codebook", "remove_background", "extract_features", "pipeline"], default="pipeline")

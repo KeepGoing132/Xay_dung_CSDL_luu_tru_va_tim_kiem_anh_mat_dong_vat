@@ -1,12 +1,16 @@
 (() => {
   "use strict";
 
+  // Tìm phần tử DOM đầu tiên khớp selector trong phạm vi root.
   const $ = (selector, root = document) => root.querySelector(selector);
+  // Lấy mảng tất cả phần tử DOM khớp selector trong phạm vi root.
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
   const profile = window.__PROFILE__;
   const featureInfo = window.__FEATURES__;
   const featureKeys = featureInfo.map((item) => item.key);
+  // Tra nhãn hiển thị tiếng Việt của một đặc trưng theo khóa.
   const featureLabel = (key) => featureInfo.find((item) => item.key === key)?.label || key;
+  // Ghép tham số profile hiện hành vào URL trước khi gọi API.
   const apiUrl = (url) => `${url}${url.includes("?") ? "&" : "?"}profile=${encodeURIComponent(profile)}`;
   const state = {
     stats: window.__INITIAL_STATS__ || {},
@@ -34,6 +38,7 @@
     method: "Phương pháp",
   };
 
+  // Chuyển ký tự đặc biệt thành thực thể HTML để chèn an toàn.
   function escapeHtml(value) {
     return String(value ?? "")
       .replaceAll("&", "&amp;")
@@ -43,6 +48,7 @@
       .replaceAll("'", "&#039;");
   }
 
+  // Định dạng số theo kiểu vi-VN với số chữ số thập phân chỉ định.
   function formatNumber(value, digits = 1) {
     return Number(value || 0).toLocaleString("vi-VN", {
       minimumFractionDigits: digits,
@@ -50,10 +56,12 @@
     });
   }
 
+  // Sinh thẻ SVG tham chiếu biểu tượng sprite theo tên.
   function icon(name) {
     return `<svg aria-hidden="true"><use href="#i-${name}"/></svg>`;
   }
 
+  // Hiện thông báo nổi với tiêu đề, nội dung và cờ lỗi rồi tự ẩn.
   function showToast(title, message, isError = false) {
     const toast = $("#toast");
     $("#toast-title").textContent = title;
@@ -66,6 +74,7 @@
 
   $("#toast button").addEventListener("click", () => $("#toast").classList.remove("is-visible"));
 
+  // Chuyển trang: bật view, cập nhật menu, hash và nạp dữ liệu trang.
   function activateView(name, updateHash = true) {
     if (!pageNames[name]) name = "search";
     $$(".view").forEach((view) => view.classList.toggle("is-active", view.id === `view-${name}`));
@@ -120,6 +129,7 @@
   });
   imageInput.addEventListener("change", () => showSelectedImage(imageInput.files[0]));
 
+  // Kiểm tra tệp ảnh, tạo xem trước và bật vùng cắt crop.
   function showSelectedImage(file) {
     if (!file) return clearImage();
     resetImagePreview();
@@ -156,6 +166,7 @@
     imagePreview.src = previewUrl;
   }
 
+  // Xóa ảnh xem trước, thu hồi blob URL và đặt lại giao diện.
   function resetImagePreview() {
     if (state.previewUrl) URL.revokeObjectURL(state.previewUrl);
     state.previewUrl = null;
@@ -172,12 +183,14 @@
     $("#crop-frame").classList.add("is-hidden");
     updateSearchButton();
   }
+  // Xóa tệp đã chọn và khôi phục khu vực tải ảnh.
   function clearImage() {
     imageInput.value = "";
     resetImagePreview();
   }
   $("#clear-image").addEventListener("click", clearImage);
 
+  // Khởi tạo thanh trượt crop theo kích thước ảnh vừa chọn.
   function setupCropControls() {
     const maxSize = Math.min(state.imageWidth, state.imageHeight);
     const size = $("#crop-size");
@@ -188,6 +201,7 @@
     updateCropRanges();
   }
 
+  // Giới hạn giá trị crop theo kích thước ảnh và vẽ lại khung cắt.
   function updateCropRanges() {
     const size = Number($("#crop-size").value);
     const x = $("#crop-x");
@@ -203,6 +217,7 @@
     updateCropFrame();
   }
 
+  // Định vị khung cắt trên ảnh xem trước theo tỉ lệ hiển thị.
   function updateCropFrame() {
     const frame = $("#crop-frame");
     if (!$("#use-crop").checked || !state.imageWidth) {
@@ -230,12 +245,14 @@
   window.addEventListener("resize", updateCropFrame);
 
   const weightInputs = featureKeys.map((key) => $(`#${key}-weight`));
+  // Tô màu phần đã chọn của thanh trượt theo giá trị hiện tại.
   function updateRangeFill(input) {
     const min = Number(input.min || 0);
     const max = Number(input.max || 100);
     const fill = ((Number(input.value) - min) / Math.max(max - min, 1)) * 100;
     input.style.setProperty("--fill", `${fill}%`);
   }
+  // Cập nhật phần trăm từng trọng số và tổng trọng số đặc trưng.
   function updateWeights() {
     let total = 0;
     weightInputs.forEach((input) => {
@@ -260,6 +277,7 @@
   });
   updateWeights();
 
+  // Bật nút tìm kiếm khi đủ ảnh, trọng số và gallery sẵn sàng.
   function updateSearchButton() {
     const hasWeight = weightInputs.some((input) => Number(input.value) > 0);
     $("#search-button").disabled = state.searching || !state.imageReady || !imageInput.files.length || !state.stats.gallery_ready || !hasWeight;
@@ -302,6 +320,7 @@
     }
   });
 
+  // Sinh HTML thẻ kết quả gồm hạng, ảnh, loài và điểm tổng.
   function resultCard(item) {
     return `<article class="result-card">
       <span class="rank-badge">#${item.rank}</span>
@@ -311,6 +330,7 @@
     </article>`;
   }
 
+  // Hiển thị kết quả tìm kiếm, biểu đồ điểm, bảng chi tiết và cảnh báo.
   function renderSearchResults(data) {
     $("#empty-results").classList.add("is-hidden");
     $("#results-content").classList.remove("is-hidden");
@@ -366,6 +386,7 @@
     $("#results-content").scrollIntoView({ behavior: window.FaunaMotion?.scrollBehavior() || "auto", block: "start" });
   }
 
+  // Vẽ biểu đồ cột các cụm VLAD của vector truy vấn.
   function renderVladChart(values, note) {
     const figure = $("#vlad-figure");
     if (!figure || !Array.isArray(values) || !values.length) {
@@ -378,12 +399,14 @@
     $("#vlad-chart").innerHTML = values.map((value, index) => `<span class="vlad-cluster" style="height:${Math.max(value / max * 88, 3)}%" title="Cụm ${index}: ${Number(value).toFixed(4)}"></span>`).join("");
   }
 
+  // Vẽ biểu đồ cột phân bố màu HSV theo vùng của ảnh truy vấn.
   function renderRegionalHsvChart(values) {
     const colors = ["#e95b45", "#f39a32", "#ded54f", "#68bd68", "#44bfc3", "#4d8de3", "#765ed6", "#cc5fb3"];
     const max = Math.max(...values, .001);
     $("#hsv-chart").innerHTML = values.map((value, index) => `<span class="hsv-bin" style="height:${Math.max(value / max * 88, 3)}%;--bin-color:${colors[index]}" title="Bin ${index}: ${Number(value).toFixed(4)}"></span>`).join("");
   }
 
+  // Tải thống kê và lịch sử truy vấn từ /api/dashboard rồi hiển thị.
   async function refreshDashboard(showFeedback = false) {
     try {
       const response = await fetch(apiUrl("/api/dashboard"));
@@ -400,6 +423,7 @@
     }
   }
 
+  // Hiển thị thẻ thống kê, biểu đồ loài và danh sách cấu hình.
   function renderStats(stats) {
     const splitTotals = stats.split_totals || {};
     const splits = Object.keys(splitTotals).filter((key) => Number(splitTotals[key] || 0) > 0);
@@ -445,6 +469,7 @@
     window.FaunaMotion?.reveal($("#view-dataset"));
   }
 
+  // Liệt kê lịch sử truy vấn kèm thời gian và số ứng viên.
   function renderHistory(rows) {
     $("#history-count").textContent = `${rows.length} bản ghi`;
     $("#history-list").innerHTML = rows.length ? rows.map((row) => {
@@ -458,6 +483,7 @@
     window.FaunaMotion?.reveal($("#history-list"));
   }
 
+  // Tải chi tiết một truy vấn đã lưu và hiện top kết quả.
   async function loadHistoryDetail(queryId, button) {
     $$(".history-item").forEach((item) => item.classList.toggle("is-active", item === button));
     const detail = $("#history-detail");
@@ -483,6 +509,7 @@
   let processingPoll = null;
   const reviewPageSize = 24;
 
+  // Gửi yêu cầu POST JSON và trả về dữ liệu hoặc ném lỗi.
   async function processingRequest(url, body) {
     const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const data = await response.json();
@@ -490,6 +517,7 @@
     return data;
   }
 
+  // Hiện thông báo khi tác vụ xử lý bị dừng hoặc gián đoạn.
   function renderProcessingNotice(job) {
     const variants = {
       cancelled: { tone: "paused", title: "Tác vụ đã dừng", label: "Có thể tiếp tục", icon: "pause" },
@@ -511,7 +539,9 @@
     notice.classList.toggle("is-hidden", !message);
   }
 
+  // Cập nhật số liệu, trạng thái và tiến độ pipeline xử lý ảnh.
   function renderProcessingStatus(data) {
+    // Định dạng số đếm theo kiểu vi-VN cho bảng trạng thái xử lý.
     const count = (value) => Number(value || 0).toLocaleString("vi-VN");
     $("#processing-cutout-count").textContent = count(data.cutouts);
     $("#processing-source-count").textContent = `Trên ${count(data.total)} ảnh nguồn`;
@@ -541,6 +571,7 @@
     $("#processing-source").classList.toggle("is-hidden", !job?.source);
   }
 
+  // Tải trạng thái xử lý, danh sách mask và tự thăm dò khi đang chạy.
   async function refreshProcessing(force = false) {
     clearTimeout(processingPoll);
     try {
@@ -599,6 +630,7 @@
   $("#review-select-page").addEventListener("change", (event) => {
     $$(".mask-review-checkbox:not(:disabled)").forEach((checkbox) => checkbox.checked = event.target.checked);
   });
+  // Gửi các ảnh đã chọn lên API để duyệt hoặc loại mask.
   async function reviewMasks(status) {
     const ids = $$(".mask-review-checkbox:checked").map((checkbox) => Number(checkbox.value));
     if (!ids.length) return showToast("Chọn ảnh trước", "Xem mask rồi đánh dấu các ảnh muốn dùng hoặc loại.");
@@ -622,8 +654,10 @@
     remove: ["Đã xóa khỏi gallery", "Có thể khôi phục ở tab Đã xóa / loại."],
     restore: ["Đã khôi phục ảnh", "Ảnh được dùng lại để tìm kiếm."],
   };
+  // Kiểm tra tệp có phải ảnh JPG, PNG hoặc WebP hợp lệ.
   const isImageFile = (file) => /^image\/(jpeg|png|webp)$/.test(file.type) || /\.(jpe?g|png|webp)$/i.test(file.name);
 
+  // Lọc danh sách tệp đã chọn và hiển thị số ảnh hợp lệ.
   function setGalleryFiles(files) {
     const all = [...files];
     galleryState.files = all.filter(isImageFile);
@@ -634,6 +668,7 @@
     updateGalleryAddButton();
   }
 
+  // Bật nút thêm ảnh khi đã chọn ảnh và nhập tên loài.
   function updateGalleryAddButton() {
     $("#gallery-add-button").disabled = galleryState.adding || !galleryState.files.length || !$("#gallery-species").value.trim();
   }
@@ -715,6 +750,7 @@
     }
   });
 
+  // Đổi tab gallery, đặt lại phân trang và tải danh sách tương ứng.
   function selectGalleryView(view) {
     galleryState.view = view;
     galleryState.offset = 0;
@@ -727,6 +763,7 @@
   }
   $$(".gallery-tab").forEach((tab) => tab.addEventListener("click", () => selectGalleryView(tab.dataset.galleryView)));
 
+  // Tải danh sách ảnh gallery theo tab, bộ lọc và trang hiện tại.
   async function refreshGallery() {
     const species = $("#gallery-filter").value;
     const query = `/api/gallery?view=${galleryState.view}&offset=${galleryState.offset}&limit=${galleryState.pageSize}${species ? `&species=${encodeURIComponent(species)}` : ""}`;
@@ -740,6 +777,7 @@
     }
   }
 
+  // Hiển thị lưới ảnh gallery, số đếm từng tab và phân trang.
   function renderGallery(data) {
     Object.entries(data.counts).forEach(([view, value]) => {
       const badge = $(`[data-count="${view}"]`);
@@ -791,10 +829,12 @@
 
   // Quét thư mục ảnh gốc: ảnh chép tay vào images512/<loài>/ hiện ở đây để nhập vào gallery.
   let galleryScanning = false;
+  // Bật nút nhập khi có ảnh quét mới được chọn và không đang xử lý.
   function updateScanImportButton() {
     $("#gallery-scan-import").disabled = galleryScanning || !$$(".gallery-scan-checkbox:checked").length;
   }
 
+  // Gọi API quét thư mục nguồn để tìm ảnh mới chưa nhập gallery.
   async function scanGalleryFolder(showFeedback = false) {
     const button = $("#gallery-scan-button");
     button.disabled = true;
@@ -812,6 +852,7 @@
     }
   }
 
+  // Hiển thị ảnh quét được kèm trạng thái và cho chọn để nhập.
   function renderScan(data) {
     $("#gallery-scan-folder").textContent = data.folder;
     const ready = data.items.filter((item) => item.status === "new").length;
@@ -872,6 +913,7 @@
   const norm = { file: null, width: 0, height: 0, url: null, running: false, lastCrop: null };
   const normCropInputs = ["x", "y", "size"].map((key) => $(`#norm-crop-${key}`));
 
+  // Nạp danh sách loài vào gợi ý nhập liệu ở trang chuẩn hóa.
   async function loadSpeciesList() {
     try {
       const response = await fetch(apiUrl("/api/gallery?limit=1"));
@@ -880,11 +922,13 @@
     } catch (error) { /* danh sách gợi ý loài không bắt buộc */ }
   }
 
+  // Trả về vùng crop hiện tại hoặc null nếu không bật cắt.
   function normCrop() {
     if (!$("#norm-use-crop").checked) return null;
     return { x: Number($("#norm-crop-x").value), y: Number($("#norm-crop-y").value), size: Number($("#norm-crop-size").value) };
   }
 
+  // Định vị khung cắt trên ảnh xem trước ở trang chuẩn hóa.
   function updateNormFrame() {
     const frame = $("#norm-crop-frame");
     const crop = normCrop();
@@ -903,6 +947,7 @@
     frame.classList.remove("is-hidden");
   }
 
+  // Giới hạn giá trị crop chuẩn hóa và làm mới khung cắt.
   function updateNormRanges() {
     const size = Number($("#norm-crop-size").value);
     const x = $("#norm-crop-x");
@@ -918,6 +963,7 @@
     updateNormFrame();
   }
 
+  // Kiểm tra và nạp ảnh vào trang chuẩn hóa kèm xem trước.
   function selectNormFile(file) {
     if (!file) return;
     if (!/^image\/(jpeg|png|webp)$/.test(file.type) || file.size > 20 * 1024 * 1024) {
@@ -960,6 +1006,7 @@
   normCropInputs.forEach((input) => input.addEventListener("input", updateNormRanges));
   window.addEventListener("resize", updateNormFrame);
 
+  // Tạo FormData chứa tham số crop cho yêu cầu chuẩn hóa.
   function normPayload() {
     const payload = new FormData();
     const crop = normCrop();
@@ -972,6 +1019,7 @@
     return payload;
   }
 
+  // Hiển thị các bước pipeline chuẩn hóa kèm ảnh và thông số.
   function renderNormSteps(data) {
     const labels = { width: "rộng", height: "cao", x: "x", y: "y", size: "cạnh", sha256: "SHA-256", coverage: "giữ lại %", soft_edge: "biên mềm %" };
     $("#norm-steps").innerHTML = `<div class="norm-flow">${data.steps.map((step, index) => `

@@ -29,11 +29,13 @@ from scripts.evaluate import validate_query_split, write_csv
 from scripts.prepare_dataset import prepare_sources
 
 
+# Đọc file CSV (UTF-8 BOM) thành danh sách dict theo tên cột.
 def read_rows(path):
     with path.open(encoding='utf-8-sig', newline='') as stream:
         return list(csv.DictReader(stream))
 
 
+# Ghi JSON bất biến: giữ nguyên nếu đã tồn tại và trùng nội dung, báo lỗi nếu khác.
 def write_frozen_json(path, value):
     if path.exists():
         if json.loads(path.read_text(encoding='utf-8')) != value:
@@ -44,12 +46,14 @@ def write_frozen_json(path, value):
         json.dump(value, stream, indent=2)
 
 
+# Đóng gói dict vector đặc trưng thành FeatureBundle kèm id cấu hình và độ tương đồng.
 def feature_bundle(vectors, bundle):
     return FeatureBundle.from_vectors(vectors, config_ids=bundle.config_ids,
         preprocess_version=bundle.preprocess_version, config_signature=bundle.signature,
         similarities={k:s.parameters['similarity'] for k,s in bundle.configs.items()})
 
 
+# Xếp hạng tập truy vấn trên gallery, trả về dict chỉ số P@5/top-1/top-5/độ trễ và dòng chi tiết.
 def evaluate_vectors(candidates, queries, bundle, config):
     rows=[];latencies=[]
     weights=Weights.from_dict(default_weights_for(config.bundle_name))
@@ -72,6 +76,7 @@ def evaluate_vectors(candidates, queries, bundle, config):
         'gallery_vector_bytes':sum(a.nbytes for a in arrays),'per_species_p5':per_species},rows
 
 
+# Fit PCA HOG, chọn số chiều trên validation, dựng profile nén và ghi báo cáo so sánh.
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--max-p5-loss',type=float,default=.01,

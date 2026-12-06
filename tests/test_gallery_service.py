@@ -209,7 +209,7 @@ def test_scan_web_api(gallery, monkeypatch):
         scan = client.get("/api/gallery/scan").json()
         assert [item["path"] for item in scan["items"]] == [path]
         assert client.get(scan["items"][0]["preview_url"]).status_code == 200
-        assert client.get("/api/gallery/scan/preview?path=../database/migrations/001_init.sql").status_code == 422
+        assert client.get("/api/gallery/scan/preview?path=../database/schema.sql").status_code == 422
         imported = client.post("/api/gallery/scan/import", json={"paths": [path]})
         assert imported.status_code == 200 and imported.json()["added"][0]["species"] == "wolf"
         assert client.get("/api/gallery/scan").json()["total"] == 0

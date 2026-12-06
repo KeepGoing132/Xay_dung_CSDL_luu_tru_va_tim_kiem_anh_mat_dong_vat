@@ -8,6 +8,7 @@ from ..common.errors import invalid
 from ..common.models import Candidate, FeatureBundle, Scores, SearchItem, Weights
 
 
+# Chuẩn hóa trọng số về tổng bằng 1, yêu cầu hữu hạn và không âm.
 def normalize_weights(weights: Weights) -> Weights:
     mapping = weights.as_dict()
     values = np.asarray(list(mapping.values()), dtype=np.float64)
@@ -22,6 +23,7 @@ def normalize_weights(weights: Weights) -> Weights:
     return Weights.from_dict(dict(zip(mapping, map(float, values))))
 
 
+# Giao histogram: tổng min từng bin; kiểm tra shape và giá trị hữu hạn.
 def histogram_intersection(left: np.ndarray, right: np.ndarray) -> float:
     if left.shape != right.shape:
         raise invalid("CONFIG_MISMATCH", "Hai histogram khác số chiều")
@@ -30,6 +32,7 @@ def histogram_intersection(left: np.ndarray, right: np.ndarray) -> float:
     return float(np.minimum(left, right).sum())
 
 
+# Cosine giữa hai vector cùng chiều, trả 0 nếu một vector gần như rỗng.
 def cosine_similarity(left: np.ndarray, right: np.ndarray) -> float:
     if left.shape != right.shape:
         raise invalid("CONFIG_MISMATCH", "Hai vector khác số chiều khi tính cosine")
@@ -45,6 +48,7 @@ def signed_cosine_similarity(left: np.ndarray, right: np.ndarray) -> float:
     return float(np.clip((1.0 + cosine_similarity(left, right)) / 2.0, 0.0, 1.0))
 
 
+# Kẹp điểm về [0,1], báo lỗi nếu không hữu hạn hoặc ngoài miền.
 def _bounded(value: float) -> float:
     if not math.isfinite(value):
         raise invalid("INVALID_VECTOR", "Điểm tương đồng không hữu hạn")
@@ -73,6 +77,7 @@ def feature_distance(left: np.ndarray, right: np.ndarray, metric: dict) -> float
     raise invalid("CONFIG_MISMATCH", "Phép đo khoảng cách không được hỗ trợ")
 
 
+# Chuyển khoảng cách thành điểm tương đồng đã hiệu chỉnh bằng hàm mũ theo scale.
 def calibrated_similarity(left, right, metric):
     distance = feature_distance(left, right, metric)
     scale = metric["scale"]
@@ -83,6 +88,7 @@ def calibrated_similarity(left, right, metric):
     return _bounded(float(np.exp(-math.log(2) * distance / scale)))
 
 
+# So sánh hai FeatureBundle cùng cấu hình, trả điểm từng đặc trưng và tổng có trọng số.
 def compare_features(query: FeatureBundle, candidate: FeatureBundle, weights: Weights) -> Scores:
     if (query.config_ids != candidate.config_ids or query.preprocess_version != candidate.preprocess_version
             or query.similarities != candidate.similarities or query.vectors.keys() != candidate.vectors.keys()
@@ -104,6 +110,7 @@ def compare_features(query: FeatureBundle, candidate: FeatureBundle, weights: We
     return Scores.from_components(components, total)
 
 
+# Tính điểm cho mọi ứng viên rồi xếp hạng lấy top k theo trọng số.
 def rank_candidates(
     query: FeatureBundle,
     candidates: tuple[Candidate, ...] | list[Candidate],

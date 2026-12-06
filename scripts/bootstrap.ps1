@@ -1,6 +1,7 @@
 $ErrorActionPreference = "Stop"
 $ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 
+# Chạy lệnh native và dừng script kèm thông báo nếu mã thoát khác 0.
 function Invoke-CheckedNative {
     param([string]$Command, [string[]]$Arguments)
     & $Command @Arguments

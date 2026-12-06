@@ -4,6 +4,7 @@ from pathlib import Path
 from PIL import Image, ImageOps
 
 
+# Kiểm tra cutout giữ đúng RGB/kích thước gốc và mask alpha hợp lệ; trả thông tin ảnh.
 def validate_cutout(source: Path, cutout: Path) -> dict:
     with Image.open(source) as image:
         rgb = ImageOps.exif_transpose(image).convert("RGB")

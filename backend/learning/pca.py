@@ -17,6 +17,7 @@ class PCAModel:
     components: np.ndarray
     explained_variance_ratio: np.ndarray
 
+    # Chiếu vector HOG vào không gian PCA, chuẩn hóa L2; trả hệ số đã chiếu.
     def transform(self, values):
         array = np.asarray(values, dtype=np.float64)
         if array.ndim not in (1, 2) or array.shape[-1] != self.mean.size or not np.isfinite(array).all():
@@ -79,6 +80,7 @@ def save_pca(config, model, provenance):
     return metadata
 
 
+# Đọc và kiểm checksum file PCA, cache theo đường dẫn và mtime; trả PCAModel.
 @lru_cache(maxsize=4)
 def _read_model(path, expected_sha, modified_ns, size):
     binary = Path(path)
@@ -96,6 +98,7 @@ def _read_model(path, expected_sha, modified_ns, size):
     return PCAModel(mean, components, ratio)
 
 
+# Gắn hash artifact PCA HOG vào specs; báo lỗi nếu thiếu hoặc sai.
 def with_pca_specs(config, specs):
     if not config.pca_components:
         return specs
@@ -122,6 +125,7 @@ def with_pca_specs(config, specs):
         raise invalid('CONFIG_MISMATCH', 'Thiếu hoặc sai PCA HOG; chạy scripts/prepare_hog_pca.py', reason=str(exc)) from exc
 
 
+# Gắn model PCA đã nạp vào bundle HOG để trích đặc trưng giảm chiều.
 def attach_projection(config, bundle):
     parameters = bundle.hog.parameters.get('pca')
     if not parameters or 'binary_sha256' not in parameters:

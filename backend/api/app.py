@@ -41,6 +41,7 @@ FRONTEND_ROOT = ROOT / "frontend"
 templates = Jinja2Templates(directory=FRONTEND_ROOT / "templates")
 
 
+# Dựng và cache bộ config, repository, SearchService dùng chung cho mọi request.
 @lru_cache(maxsize=1)
 def services() -> tuple[AppConfig, Repository, SearchService]:
     config = AppConfig.default(profile=OFFICIAL_BUNDLE_NAME)
@@ -50,6 +51,7 @@ def services() -> tuple[AppConfig, Repository, SearchService]:
     return config, repository, SearchService(config, repository)
 
 
+# Dựng và cache bộ dịch vụ theo profile cấu hình được yêu cầu.
 @lru_cache(maxsize=6)
 def services_for_profile(profile: str):
     config = AppConfig.default(profile=profile)
@@ -59,6 +61,7 @@ def services_for_profile(profile: str):
     return config, repository, SearchService(config, repository)
 
 
+# Đọc profile trong query string, trả bộ service tương ứng hoặc báo lỗi cấu hình.
 def request_services(request: Request):
     profile = request.query_params.get("profile")
     if profile is None:
@@ -68,11 +71,13 @@ def request_services(request: Request):
     return services_for_profile(profile)
 
 
+# Khởi tạo (cache) bộ điều phối tác vụ xử lý dữ liệu dùng chung.
 @lru_cache(maxsize=1)
 def processing_jobs():
     return ProcessingJobs(DatasetProcessingService(AppConfig.default(profile=OFFICIAL_BUNDLE_NAME)))
 
 
+# Chuyển ảnh PIL/numpy thành data URL PNG base64 để nhúng JSON.
 def image_data_url(image: Image.Image | np.ndarray) -> str:
     if isinstance(image, np.ndarray):
         array = np.asarray(image)
@@ -88,11 +93,13 @@ def image_data_url(image: Image.Image | np.ndarray) -> str:
     return f"data:image/png;base64,{payload}"
 
 
+# Đọc ảnh theo đường dẫn trong thư mục dữ liệu, trả data URL PNG.
 def path_data_url(config: AppConfig, relative_path: str) -> str:
     with Image.open(config.resolve_data_path(relative_path)) as image:
         return image_data_url(image.convert("RGB"))
 
 
+# Chọn ảnh hiển thị: ưu tiên ảnh gốc, dự phòng ảnh đã xử lý khi lỗi/thiếu.
 def result_image(config: AppConfig, original_path: str | None, processed_path: str) -> str:
     if not config.background_input and original_path is not None:
         try:
@@ -103,6 +110,7 @@ def result_image(config: AppConfig, original_path: str | None, processed_path: s
     return path_data_url(config, processed_path)
 
 
+# Chuyển kết quả tìm kiếm thành JSON: xếp hạng, điểm, preview HOG/VLAD, thời gian.
 def serialize_search(response: SearchResponse, config: AppConfig, repository: Repository) -> dict[str, Any]:
     weights = response.effective_weights
     bundle = repository.ensure_bundle()
@@ -181,6 +189,7 @@ def dataset_manifest_stats(config: AppConfig) -> tuple[dict[str, int], dict[str,
     return splits, gallery_species
 
 
+# Tổng hợp số liệu dashboard: ảnh theo split/loài, trạng thái gallery, lỗi cấu hình.
 def public_stats(repository: Repository, service: SearchService | None = None) -> dict[str, Any]:
     stats = repository.dashboard_stats()
     service = service or SearchService(repository.config, repository)
@@ -204,6 +213,7 @@ def public_stats(repository: Repository, service: SearchService | None = None) -
             "calibration_ready": True, "setup_error": None}
 
 
+# Render trang chủ kèm thống kê, thông tin bộ mô tả và preset trọng số.
 async def homepage(request: Request) -> HTMLResponse:
     config, repository, service = request_services(request)
     stats = await run_in_threadpool(public_stats, repository, service)
@@ -235,6 +245,7 @@ async def homepage(request: Request) -> HTMLResponse:
     )
 
 
+# API trả JSON thống kê dashboard kèm lịch sử tìm kiếm gần đây.
 async def dashboard_api(request: Request) -> JSONResponse:
     _, repository, service = request_services(request)
     return JSONResponse(
@@ -245,6 +256,7 @@ async def dashboard_api(request: Request) -> JSONResponse:
     )
 
 
+# Đọc một trường form thành số nguyên, trả None nếu trống hoặc thiếu.
 def optional_int(form: Any, key: str) -> int | None:
     value = form.get(key)
     if value is None or str(value).strip() == "":
@@ -252,6 +264,7 @@ def optional_int(form: Any, key: str) -> int | None:
     return int(value)
 
 
+# Endpoint tìm kiếm: nhận ảnh + trọng số, trả JSON kết quả kèm preview và thời gian.
 async def search_api(request: Request) -> JSONResponse:
     request_started = perf_counter()
     config, repository, search_service = request_services(request)
@@ -308,6 +321,7 @@ async def search_api(request: Request) -> JSONResponse:
         )
 
 
+# API trả chi tiết truy vấn cũ cùng danh sách ảnh kết quả kèm preview.
 async def history_api(request: Request) -> JSONResponse:
     config, repository, _ = request_services(request)
     query_id = int(request.path_params["query_id"])
@@ -330,6 +344,7 @@ async def history_api(request: Request) -> JSONResponse:
     return JSONResponse({"query_id": query_id, "items": items})
 
 
+# API xử lý dữ liệu: GET trả danh mục ảnh, POST khởi động tác vụ mới.
 async def processing_api(request: Request) -> JSONResponse:
     request_services(request)
     jobs = processing_jobs()
@@ -346,11 +361,13 @@ async def processing_api(request: Request) -> JSONResponse:
     return JSONResponse(job, status_code=202)
 
 
+# API hủy tác vụ xử lý đang chạy và trả trạng thái job hiện tại.
 async def processing_cancel_api(request: Request) -> JSONResponse:
     request_services(request)
     return JSONResponse({"job": processing_jobs().cancel()})
 
 
+# API duyệt ảnh nguồn: cập nhật trạng thái chất lượng, trả kết quả duyệt.
 async def processing_review_api(request: Request) -> JSONResponse:
     request_services(request)
     jobs = processing_jobs()
@@ -363,6 +380,7 @@ async def processing_review_api(request: Request) -> JSONResponse:
     return JSONResponse(result)
 
 
+# API trả file PNG xem trước ảnh nguồn theo mã và loại yêu cầu.
 async def processing_preview_api(request: Request):
     request_services(request)
     path = await run_in_threadpool(processing_jobs().service.preview_path,
@@ -370,11 +388,13 @@ async def processing_preview_api(request: Request):
     return FileResponse(path, media_type="image/png")
 
 
+# Tạo GalleryService gắn với config, repository và dịch vụ xử lý hiện hành.
 def gallery_service(request: Request) -> GalleryService:
     config, repository, _ = request_services(request)
     return GalleryService(config, repository, processing_jobs().service)
 
 
+# API liệt kê ảnh gallery theo chế độ xem, loài và phân trang.
 async def gallery_api(request: Request) -> JSONResponse:
     service = gallery_service(request)
     params = request.query_params
@@ -383,6 +403,7 @@ async def gallery_api(request: Request) -> JSONResponse:
     return JSONResponse(listing)
 
 
+# Đọc vùng cắt tùy chọn từ form, trả CropBox hoặc None nếu không bật.
 def form_crop(form) -> CropBox | None:
     if str(form.get("use_crop", "false")).lower() != "true":
         return None
@@ -392,6 +413,7 @@ def form_crop(form) -> CropBox | None:
     return CropBox(x=x, y=y, size=size)
 
 
+# API chuẩn hóa ảnh tải lên: kiểm tra dung lượng, crop rồi trả kết quả.
 async def normalize_api(request: Request) -> JSONResponse:
     config, _, _ = request_services(request)
     form = await request.form()
@@ -405,6 +427,7 @@ async def normalize_api(request: Request) -> JSONResponse:
     return JSONResponse(await run_in_threadpool(service.run, payload, form_crop(form)))
 
 
+# API thêm nhiều ảnh mới vào gallery kèm loài và vùng cắt tùy chọn.
 async def gallery_add_api(request: Request) -> JSONResponse:
     service = gallery_service(request)
     if processing_jobs().busy:
@@ -421,17 +444,20 @@ async def gallery_add_api(request: Request) -> JSONResponse:
     return JSONResponse(result)
 
 
+# API quét thư mục dữ liệu, trả danh sách ảnh có thể nhập vào gallery.
 async def gallery_scan_api(request: Request) -> JSONResponse:
     service = gallery_service(request)
     return JSONResponse(await run_in_threadpool(service.scan))
 
 
+# API trả file ảnh xem trước cho đường dẫn trong kết quả quét.
 async def gallery_scan_preview_api(request: Request):
     service = gallery_service(request)
     path = await run_in_threadpool(service.scan_preview, request.query_params.get("path", ""))
     return FileResponse(path)
 
 
+# API nhập các ảnh đã chọn từ kết quả quét vào gallery.
 async def gallery_scan_import_api(request: Request) -> JSONResponse:
     service = gallery_service(request)
     if processing_jobs().busy:
@@ -443,6 +469,7 @@ async def gallery_scan_import_api(request: Request) -> JSONResponse:
     return JSONResponse(result)
 
 
+# API cập nhật nhiều ảnh gallery theo hành động được gửi lên.
 async def gallery_update_api(request: Request) -> JSONResponse:
     service = gallery_service(request)
     if processing_jobs().busy:
@@ -454,25 +481,30 @@ async def gallery_update_api(request: Request) -> JSONResponse:
     return JSONResponse(result)
 
 
+# API trả file PNG (gốc hoặc đã xử lý) của một ảnh gallery.
 async def gallery_image_api(request: Request):
     service = gallery_service(request)
     path = await run_in_threadpool(service.image_path, request.path_params["image_id"], request.path_params["kind"])
     return FileResponse(path, media_type="image/png")
 
 
+# Xử lý AppError: trả JSON lỗi, mã 409 nếu hệ thống đang bận.
 async def app_error(request, exc):
     return JSONResponse({"error": {"code": exc.code, "message": exc.message, "details": exc.details}},
                         status_code=409 if exc.code == "PROCESSING_BUSY" else 422)
 
 
+# Xử lý ValueError: trả JSON lỗi yêu cầu không hợp lệ với mã 422.
 async def request_error(request, exc):
     return JSONResponse({"error": {"code": "INVALID_REQUEST", "message": str(exc)}}, status_code=422)
 
 
+# Xử lý FileNotFoundError: trả JSON lỗi không tìm thấy với mã 404.
 async def missing_file(request, exc):
     return JSONResponse({"error": {"code": "NOT_FOUND", "message": str(exc)}}, status_code=404)
 
 
+# Vòng đời ứng dụng: khi tắt, giải phóng bộ xử lý dữ liệu đã cache.
 @asynccontextmanager
 async def lifespan(app):
     yield

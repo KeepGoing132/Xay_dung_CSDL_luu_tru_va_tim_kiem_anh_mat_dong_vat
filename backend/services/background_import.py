@@ -12,6 +12,7 @@ from ..core.cutouts import validate_cutout
 from .ingestion import IngestionService, extract_import_features
 from ..storage.repository import Repository
 
+# Dựng manifest mask từ manifest nguồn, kiểm tra cutout; trả fields, rows, thiếu.
 def build_manifest(config, source_manifest, cutouts_dir, allow_partial=False, reviewed=False, limit=None, *, source_splits=None):
     with source_manifest.open(encoding="utf-8-sig", newline="") as stream:
         reader = csv.DictReader(stream)
@@ -55,6 +56,7 @@ def build_manifest(config, source_manifest, cutouts_dir, allow_partial=False, re
     return fields, rows, missing
 
 
+# Nhập mask vào CSDL: sao lưu, trích vector, ghi manifest, kiểm tra; trả báo cáo.
 def run_import(config, source_manifest, cutouts_dir, manifest, *, allow_partial=False, reviewed=False, progress=None, limit=None):
     if config.bundle_name not in PROFILE_SETTINGS:
         raise ValueError("Background import requires a background-white profile")

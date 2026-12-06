@@ -14,6 +14,7 @@ METRIC_COLUMNS = ("mean_same_species_p5", "mean_all_known_p5", "macro_label_p5",
                   "top1_accuracy", "top5_accuracy", "latency_median_ms")
 
 
+# Đọc file CSV (UTF-8 BOM) thành danh sách dict theo tên cột.
 def read_csv(path: Path) -> list[dict]:
     with path.open(encoding="utf-8-sig", newline="") as stream:
         return list(csv.DictReader(stream))
@@ -37,6 +38,7 @@ def per_query_scores(rows: list[dict]) -> dict[str, dict[str, dict]]:
     return grouped
 
 
+# So từng query với run tham chiếu, trả về số thắng/thua/hòa và chênh top-1.
 def compare(run: str, grouped: dict, reference_run: str) -> dict:
     reference = grouped.get(reference_run, {})
     win = loss = tie = 0
@@ -65,6 +67,7 @@ def compare(run: str, grouped: dict, reference_run: str) -> dict:
             "any_hit_gained": any_gained, "any_hit_lost": any_lost}
 
 
+# Đọc metrics/per-query, tính delta so với run tham chiếu rồi ghi báo cáo CSV và JSON.
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", type=Path, required=True,

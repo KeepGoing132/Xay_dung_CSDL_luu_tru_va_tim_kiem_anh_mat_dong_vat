@@ -14,6 +14,7 @@ from backend.common.errors import AppError
 from backend.storage.repository import Repository
 
 
+# Kiểm tra toàn vẹn dataset nguồn, cấu hình đặc trưng, CSDL và manifest nhập; trả về báo cáo.
 def verify(config):
     path=config.data_root/'dataset512-left/manifest.csv'
     with path.open(encoding='utf-8-sig',newline='') as stream:rows=list(csv.DictReader(stream))
@@ -104,6 +105,7 @@ def verify(config):
     return report
 
 
+# Chạy audit, in báo cáo JSON và thoát mã lỗi nếu chưa sẵn sàng nghiệm thu.
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--profile',choices=list(PROFILE_SETTINGS))

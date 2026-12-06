@@ -16,10 +16,12 @@ CALIBRATION_SETTINGS = {"seed": 20261013, "pair_count": 4096, "coordinate_scale_
                         "distance_scale_floor": .01, "distance_clip": 5.0}
 
 
+# Băm JSON sắp khóa để so sánh artifact một cách ổn định.
 def canonical_hash(value):
     return sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+# Trả đường dẫn file hiệu chỉnh của bundle hiện tại.
 def calibration_path(config):
     return config.data_root / "calibration" / config.bundle_name / "gallery.json"
 
@@ -64,6 +66,7 @@ def fit_calibration(vectors, specs, settings=None, *, profile=OFFICIAL_BUNDLE_NA
             "settings": settings, "metrics": metrics, "diagnostics": diagnostics}
 
 
+# Nạp và kiểm tra file hiệu chỉnh rồi gắn metric vào bản sao specs.
 def calibrated_specs(config, specs):
     path = calibration_path(config)
     try:

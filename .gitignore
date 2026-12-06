@@ -5,9 +5,9 @@
 animal_face_model/*.onnx
 /animal_face_model/runtime-directml/
 
-# Tài liệu Word giữ cục bộ; sơ đồ kiến trúc HTML được theo dõi
-/docs/*.docx
-/docs/references/
+# Tài liệu giữ cục bộ, không đưa lên GitHub
+/doc/
+/docs/
 
 # Sinh tự động
 __pycache__/
@@ -18,4 +18,3 @@ __pycache__/
 htmlcov/
 
 .claude/
-/docs/*.pdf

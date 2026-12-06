@@ -6,6 +6,7 @@ from pathlib import Path
 from statistics import mean
 
 
+# Tính P@5 trực quan từ phán đoán người: thiếu/trùng phán đoán đều báo lỗi.
 def visual_metrics(results, judgments, threshold=4):
     if not 0 <= threshold <= 6:
         raise ValueError("Threshold must be in [0,6]")
@@ -55,6 +56,7 @@ def visual_metrics(results, judgments, threshold=4):
             "n_raters": len(raters), "raters": sorted(raters), "n_graded_pairs": len(graded), "metrics": metrics}
 
 
+# Đọc kết quả và phán đoán, tính metric trực quan rồi ghi báo cáo JSON.
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--results", type=Path, required=True)

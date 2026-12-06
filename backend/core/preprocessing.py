@@ -11,6 +11,7 @@ from ..common.errors import AppError, invalid
 from ..common.models import CropBox, ProcessedImage
 
 
+# Mở ảnh từ bytes, sửa hướng theo EXIF, báo lỗi nếu không giải mã được.
 def _open_or_raise(image_bytes: bytes) -> Image.Image:
     if not image_bytes:
         raise invalid("INVALID_IMAGE", "Tệp ảnh rỗng")
@@ -22,6 +23,7 @@ def _open_or_raise(image_bytes: bytes) -> Image.Image:
     return ImageOps.exif_transpose(image)
 
 
+# Ghép nền trắng cho ảnh có kênh trong suốt rồi chuyển về RGB.
 def _to_rgb_on_white(image: Image.Image) -> Image.Image:
     if image.mode in {"RGBA", "LA"} or "transparency" in image.info:
         rgba = image.convert("RGBA")
@@ -30,6 +32,7 @@ def _to_rgb_on_white(image: Image.Image) -> Image.Image:
     return image.convert("RGB")
 
 
+# Xác định vùng crop vuông hợp lệ, mặc định crop giữa; báo lỗi nếu sai.
 def _resolve_crop(image: Image.Image, crop: CropBox | None) -> CropBox:
     width, height = image.size
     if width <= 0 or height <= 0:
@@ -59,6 +62,7 @@ def normalization_steps(image_bytes: bytes, crop: CropBox | None = None) -> dict
     return {"oriented": oriented, "crop": resolved, "cropped": oriented.crop(box)}
 
 
+# Chuẩn hóa ảnh nguồn: cắt vuông, ghép nền trắng, resize và băm điểm ảnh.
 def preprocess_image(
     image_bytes: bytes, crop: CropBox | None = None, *, preprocess_version: str = PREPROCESS_VERSION
 ) -> ProcessedImage:
@@ -90,6 +94,7 @@ def preprocess_image(
     )
 
 
+# Mã hóa ảnh RGB đã chuẩn hóa thành bytes PNG tối ưu.
 def encode_processed_png(image: ProcessedImage) -> bytes:
     stream = BytesIO()
     Image.fromarray(image.rgb, mode="RGB").save(stream, format="PNG", optimize=True)

@@ -5,6 +5,7 @@ from .background_import import build_manifest
 from ..learning.calibration_preparation import prepare_calibration
 from ..common.config import OFFICIAL_MASK_DIRECTORY
 
+# Kiểm tra ảnh nguồn chuẩn hóa, dựng manifest mask gallery rồi fit calibration.
 def prepare_manifest_calibration(config, *, allow_partial=False):
     source_manifest = config.source_manifest_path
     with source_manifest.open(encoding="utf-8-sig", newline="") as stream:

@@ -15,15 +15,18 @@ from ..common.errors import AppError, invalid
 
 
 class SearchService:
+    # Khởi tạo service với cấu hình và repository; chuẩn bị cache ứng viên rỗng.
     def __init__(self, config: AppConfig, repository: Repository):
         self.config = config
         self.repository = repository
         self._candidate_cache = None
 
+    # Tính số mili-giây đã trôi qua kể từ mốc thời gian truyền vào.
     @staticmethod
     def _elapsed_ms(start: float) -> float:
         return (perf_counter() - start) * 1000.0
 
+    # Nạp ứng viên gallery, cache theo fingerprint; trả danh sách kèm cờ cache.
     def load_gallery(self, bundle=None):
         bundle = bundle or self.repository.ensure_bundle()
         fingerprint = self.repository.gallery_fingerprint(bundle)
@@ -34,6 +37,7 @@ class SearchService:
         self._candidate_cache = (fingerprint, loaded)
         return loaded, fingerprint, False
 
+    # Dựng các bộ trọng số gợi ý, kèm cảnh báo nếu trọng số validation đã cũ.
     def weight_presets(self, bundle):
         keys = list(bundle.configs)
         presets = [
@@ -61,6 +65,7 @@ class SearchService:
         except (OSError, ValueError, KeyError, TypeError, AppError) as exc:
             return presets, f"Không đọc được bộ trọng số validation: {exc}"
 
+    # Chạy truy vấn: tách nền, trích đặc trưng, xếp hạng top 5, lưu kết quả.
     def search(self, request: SearchRequest) -> SearchResponse:
         if request.bundle_name is not None and request.bundle_name != self.config.bundle_name:
             raise invalid("CONFIG_MISMATCH", "Bundle không được hỗ trợ", bundle_name=request.bundle_name)

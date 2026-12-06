@@ -15,13 +15,20 @@ from backend.storage.repository import Repository
 from backend.services.search_service import SearchService
 
 
+# Chọn ảnh đánh giá ngoài gallery; profile PCA dùng validation, baseline dùng test.
 def default_query(config: AppConfig) -> Path:
     manifest = config.source_manifest_path
     with manifest.open("r", encoding="utf-8-sig", newline="") as stream:
-        row = next(row for row in csv.DictReader(stream) if row["split"] == "test")
+        rows = list(csv.DictReader(stream))
+    preferred_split = "validation" if config.pca_components else "test"
+    row = next((row for split in (preferred_split, "test", "validation")
+                for row in rows if row["split"] == split), None)
+    if row is None:
+        raise ValueError("Manifest không có ảnh validation/test; hãy truyền --query đường_dẫn_ảnh")
     return config.resolve_data_path(row["relative_path"])
 
 
+# Ghép ảnh truy vấn và top 5 kết quả kèm nhãn/điểm thành contact sheet JPEG.
 def make_sheet(config: AppConfig, query: Path, response, output: Path) -> None:
     tile = 180
     sheet = Image.new("RGB", (tile * 6, 230), "#07111f")
@@ -42,6 +49,7 @@ def make_sheet(config: AppConfig, query: Path, response, output: Path) -> None:
     sheet.save(output)
 
 
+# Chạy một truy vấn thật qua SearchService, xuất JSON kết quả và ảnh top-5.
 def main() -> None:
     parser = argparse.ArgumentParser(description="Chạy một truy vấn thật và xuất bằng chứng top 5")
     parser.add_argument("--query", type=Path)

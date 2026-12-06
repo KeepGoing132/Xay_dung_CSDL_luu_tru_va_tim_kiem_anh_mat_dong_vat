@@ -11,6 +11,7 @@ from .spatial import spatial_weights
 ORIENTATION_FULL_BINS = 36
 
 
+# Chuyển ảnh RGB sang grayscale kiểu float64.
 def _gray(rgb: np.ndarray) -> np.ndarray:
     return np.asarray(color.rgb2gray(rgb), dtype=np.float64)
 
@@ -26,12 +27,14 @@ def sample_locations(shape: tuple[int, int], weights: np.ndarray, step: int,
     return grid_y[keep], grid_x[keep]
 
 
+# Sinh lưới tọa độ mẫu quanh tâm patch theo hai trục.
 def _patch_offsets(patch: int) -> tuple[np.ndarray, np.ndarray]:
     half = patch // 2
     offsets = np.arange(-half, half, dtype=np.float64) + 0.5
     return np.meshgrid(offsets, offsets, indexing="xy")  # (u theo x, v theo y)
 
 
+# Sinh lần lượt các slice chia count phần tử thành khối kích thước size.
 def _chunks(count: int, size: int):
     for start in range(0, count, size):
         yield slice(start, min(start + size, count))
@@ -164,6 +167,7 @@ def cluster_weights(vector: np.ndarray, clusters: int) -> np.ndarray:
     return np.linalg.norm(np.asarray(vector, dtype=np.float64).reshape(clusters, -1), axis=1)
 
 
+# Gán mỗi descriptor vào centroid gần nhất bằng tích vô hướng, trả chỉ số.
 def _nearest_centroid(descriptors: np.ndarray, centroids: np.ndarray) -> np.ndarray:
     scores = descriptors @ centroids.T - 0.5 * np.sum(centroids ** 2, axis=1)[None, :]
     return np.argmax(scores, axis=1)
@@ -207,6 +211,7 @@ def fit_codebook(descriptors: np.ndarray, clusters: int, *, seed: int, iteration
     return centroids
 
 
+# Kiểm tra codebook đóng băng, trích RootSIFT dày rồi mã hóa thành vector VLAD.
 def extract_rootsift_vlad(rgb: np.ndarray, parameters: dict) -> np.ndarray:
     codebook = parameters.get("vlad", {}).get("codebook_centroids")
     if codebook is None:

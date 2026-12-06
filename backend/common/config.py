@@ -145,23 +145,27 @@ FEATURE_SPECS = {
 }
 
 
+# Trả kích thước cạnh ảnh (512) theo phiên bản tiền xử lý, lỗi nếu không hỗ trợ.
 def preprocessing_size(version):
     if version not in {PREPROCESS_VERSION, SOURCE_PREPROCESS_VERSION}:
         raise ValueError(f"Unsupported preprocessing version: {version}")
     return 512
 
 
+# Kiểm tra phiên bản tiền xử lý có cần tách nền bằng mô hình hay không.
 def requires_background(version):
     preprocessing_size(version)
     return version == PREPROCESS_VERSION
 
 
+# Trả dict trọng số mặc định của bốn đặc trưng sau khi kiểm tra profile hợp lệ.
 def default_weights_for(profile=OFFICIAL_BUNDLE_NAME):
     if profile not in PROFILE_SETTINGS:
         raise ValueError(f"Unsupported configuration: {profile}")
     return dict(DEFAULT_WEIGHTS)
 
 
+# Trả nhãn hiển thị tiếng Việt cho bốn đặc trưng, đổi nhãn HOG khi dùng PCA.
 def feature_labels_for(profile=OFFICIAL_BUNDLE_NAME):
     if profile not in PROFILE_SETTINGS:
         raise ValueError(f"Unsupported configuration: {profile}")
@@ -172,6 +176,7 @@ def feature_labels_for(profile=OFFICIAL_BUNDLE_NAME):
     return labels
 
 
+# Trả bản sao đặc tả bốn đặc trưng, cập nhật tên và tham số PCA theo bundle.
 def feature_specs_for(bundle_name=OFFICIAL_BUNDLE_NAME, preprocess_version=PREPROCESS_VERSION):
     if bundle_name not in PROFILE_SETTINGS or preprocess_version != PREPROCESS_VERSION:
         raise ValueError(f"Unsupported bundle/preprocessing pair: {bundle_name}/{preprocess_version}")
@@ -196,10 +201,11 @@ class AppConfig:
     project_root: Path
     data_root: Path
     db_path: Path
-    migration_path: Path
+    schema_path: Path
     preprocess_version: str = PREPROCESS_VERSION
     bundle_name: str = OFFICIAL_BUNDLE_NAME
 
+    # Tạo cấu hình mặc định: suy ra project root, data, CSDL và schema theo profile.
     @classmethod
     def default(cls, profile=None):
         profile = profile or OFFICIAL_BUNDLE_NAME
@@ -207,70 +213,83 @@ class AppConfig:
             raise ValueError(f"Unsupported configuration: {profile}")
         root = Path(__file__).resolve().parents[2]
         return cls(root, root / "data", root / "data" / PROFILE_SETTINGS[profile][2],
-                   root / "database/migrations/001_init.sql", bundle_name=profile)
+                   root / "database/schema.sql", bundle_name=profile)
 
+    # Suy ra đường dẫn file manifest chuẩn của bundle hiện hành trong thư mục data.
     @property
     def default_manifest_path(self):
         return self.data_root / "manifests" / PROFILE_SETTINGS[self.bundle_name][3]
 
+    # Suy ra đường dẫn manifest nguồn (sources) từ manifest mặc định.
     @property
     def source_manifest_path(self):
         return self.default_manifest_path.with_name(self.default_manifest_path.name.replace('_manifest.csv', '_sources.csv'))
 
+    # Suy ra đường dẫn manifest ảnh bổ sung (additions) từ manifest mặc định.
     @property
     def additions_manifest_path(self):
         return self.default_manifest_path.with_name(self.default_manifest_path.name.replace('_manifest.csv', '_additions.csv'))
 
+    # Số thành phần PCA của profile HOG-PCA, None nếu không nén.
     @property
     def pca_components(self):
         return PCA_PROFILES.get(self.bundle_name)
 
+    # Thư mục chứa ảnh nguồn dataset512-left/images512.
     @property
     def source_root(self):
         return self.data_root / "dataset512-left/images512"
 
+    # Kích thước cạnh ảnh chuẩn (512 px) dùng khi xử lý và lưu trữ.
     @property
     def image_size(self):
         return 512
 
+    # Cho biết pipeline cần ảnh đầu vào đã tách nền hay chưa (luôn True).
     @property
     def background_input(self):
         return True
 
+    # Cả bốn nhóm đặc trưng nằm chung trong CSDL của profile.
     @property
     def feature_db_paths(self):
-        directory = self.db_path.with_name(self.db_path.stem + '_features')
-        return {key: directory / ('hog_pca.db' if key == 'hog' and self.pca_components else key + '.db')
-                for key in FEATURE_KEYS}
+        return {key: self.db_path for key in FEATURE_KEYS}
 
+    # Thư mục dữ liệu phụ (backup, audit), lấy từ biến môi trường nếu có.
     @property
     def external_root(self):
         configured = os.environ.get('CBIR_EXTERNAL_ROOT')
         return Path(configured).resolve() if configured else self.project_root.parent / (self.project_root.name + '_external')
 
+    # Đường dẫn file JSON trọng số đã hiệu chỉnh của bundle.
     @property
     def selected_weights_path(self):
         return self.data_root / 'calibration' / self.bundle_name / 'selected_weights.json'
 
+    # Chọn thư mục audit dataset: bản ngoài project nếu tồn tại, ngược lại trong data.
     @property
     def dataset_audit_root(self):
         external = self.external_root / 'dataset-audit' / 'dataset512-left'
         return external if external.is_dir() else self.data_root / 'dataset512-left'
 
+    # Trả thư mục lưu kết quả theo loại (evaluation/demo), tách ra thư mục ngoài.
     def result_directory(self, category):
         if category in {'evaluation', 'statistics', 'demo'}:
             return self.external_root / category / self.bundle_name
         return self.data_root / category / self.bundle_name
 
+    # Tạo bản cấu hình mới đổi sang profile khác kèm đường dẫn CSDL tương ứng.
     def for_profile(self, profile):
         if profile not in PROFILE_SETTINGS:
             raise ValueError(f"Unsupported configuration: {profile}")
         return replace(self, bundle_name=profile, db_path=self.data_root / PROFILE_SETTINGS[profile][2])
 
+    # Tạo sẵn thư mục data và manifests nếu chưa tồn tại.
     def ensure_runtime_dirs(self):
         for path in (self.data_root, self.data_root / "manifests"):
             path.mkdir(parents=True, exist_ok=True)
 
+    # Phân giải đường dẫn tương đối trong data root, chặn thoát khỏi thư mục gốc.
     def resolve_data_path(self, relative_path: str) -> Path:
         path = (self.data_root / relative_path).resolve()
         root = self.data_root.resolve()
@@ -278,5 +297,6 @@ class AppConfig:
             raise ValueError(f"Path escapes data root: {relative_path}")
         return path
 
+    # Chuyển đường dẫn tuyệt đối thành chuỗi tương đối so với data root.
     def relative_to_data(self, path: Path) -> str:
         return path.resolve().relative_to(self.data_root.resolve()).as_posix()
