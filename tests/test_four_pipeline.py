@@ -176,7 +176,7 @@ def test_import_search_history_cache_and_missing_files(ready,monkeypatch):
     assert len(search.load_gallery()[0].candidates)==5
     with repo.connect() as db:
         config_id=next(iter(repo.ensure_bundle().config_ids.values()))
-        db.execute("UPDATE hog_pca_features SET vector_json='[0]' WHERE image_id=1 AND config_id=?",(config_id,));db.commit()
+        db.execute("UPDATE image_feature_vectors SET vector_json='[0]' WHERE image_id=1 AND config_id=?",(config_id,));db.commit()
     assert len(search.load_gallery()[0].candidates)==4
 
 

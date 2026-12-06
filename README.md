@@ -65,21 +65,20 @@ data/                      Dữ liệu runtime (không đưa vào git)
 | `species` | Danh sách loài |
 | `images` | Ảnh gallery, trạng thái duyệt và thông tin nguồn |
 | `feature_configurations` | Cấu hình bốn nhóm đặc trưng và tham số đã đóng băng |
-| `hog_pca_features` | Vector HOG-PCA512 |
-| `spatial_hsv_features` | Vector HSV vùng, 512 chiều |
-| `rootsift_vlad_features` | Vector RootSIFT–VLAD, 4.096 chiều |
-| `gabor_features` | Vector Gabor, 96 chiều |
+| `image_feature_vectors` | Bốn loại vector HOG-PCA, HSV, RootSIFT–VLAD và Gabor |
 | `search_queries` | Lịch sử các lần tìm kiếm |
 | `search_results` | Top 5 ảnh và điểm của từng lần tìm |
 | `application_state` | Một dòng: `id=1`, `profile_name`, `gallery_revision` |
 
-Bản demo có đúng **10 bảng**, dùng schema cố định tại `database/schema.sql`.
+Bản demo có đúng **7 bảng**, dùng schema cố định tại `database/schema.sql`.
 Tên bảng và cột dùng `snake_case`; index có dạng `idx_<bảng>_<cột>`, trigger có dạng
 `trg_<bảng>_<thời điểm>_<thao tác>_<mục đích>`.
 
-Mỗi ảnh có bốn vector trong bốn bảng riêng, liên kết bằng `image_id` và `config_id`.
+Mỗi ảnh có bốn dòng trong `image_feature_vectors`, liên kết bằng `image_id` và `config_id`.
+`config_id` tham chiếu `feature_configurations` để xác định loại, số chiều và tham số.
+Cột `vector_json` có kiểu `TEXT`, chứa mảng JSON (512, 512, 4.096 hoặc 96 số).
 Giá trị JSON, chuẩn vector, cảnh báo và thời gian tạo được giữ nguyên.
-SQLite kiểm tra khóa ngoại và loại cấu hình của từng bảng đặc trưng.
+SQLite kiểm tra khóa ngoại, khóa ghép `(image_id, config_id)` và mảng JSON hợp lệ.
 Ảnh và bốn vector được ghi trong cùng một giao dịch. `Repository.backup_to` sao lưu
 trọn bộ dữ liệu thành một file.
 
@@ -87,10 +86,12 @@ Bộ đếm `application_state.gallery_revision` tăng khi ảnh, loài, cấu h
 thay đổi, để cache gallery được nạp lại khi cần. Đọc gallery không trích lại đặc trưng.
 Thuật toán và các trọng số đã học không thay đổi.
 
-`scripts/init_db.py` tạo schema cho database mới hoặc chuyển bộ dữ liệu một bảng
-vector trước đây sang bốn bảng. Trước khi chuyển, database và file trọng số validation
-được nén vào `../BTL_external/database-backups/` (hoặc `CBIR_EXTERNAL_ROOT`). Dữ liệu được đối chiếu trước khi bỏ bảng cũ;
-chữ ký cache của bộ trọng số còn hợp lệ được cập nhật theo cấu trúc cache mới.
+`scripts/init_db.py` tạo schema cho database mới hoặc gộp bốn bảng
+đặc trưng trước đây vào `image_feature_vectors`. Trước khi chuyển, database và file trọng số validation
+được nén vào `../BTL_external/database-backups/` (hoặc `CBIR_EXTERNAL_ROOT`). Toàn bộ giá trị và số dòng được đối chiếu trước khi bỏ bảng cũ;
+ảnh, cấu hình, lịch sử, bộ đếm gallery và chữ ký cache được giữ nguyên.
+Cấu trúc một dòng/một vector tham khảo mẫu `image_features` trong `001_init.sql`;
+bản SQL tham khảo được lưu ở `../BTL_external/unified-features-20261206/reference/001_init.sql`, schema chạy chính thức là `database/schema.sql`.
 
 ## Dữ liệu
 

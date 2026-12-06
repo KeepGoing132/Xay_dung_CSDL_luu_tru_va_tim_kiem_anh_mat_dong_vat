@@ -60,7 +60,7 @@ class Repository:
         with feature_storage.connect(self.config) as connection:
             yield connection
 
-    # Khởi tạo schema cố định hoặc chuyển dữ liệu cũ sang bốn bảng đặc trưng.
+    # Khởi tạo schema cố định hoặc gộp dữ liệu cũ vào một bảng vector.
     def create_schema(self) -> None:
         feature_storage.initialize(self.config)
 
@@ -430,8 +430,8 @@ class Repository:
                     config = bundle.configs[name]
                     warning = "zero_gradient" if name == "hog" and "zero_gradient" in features.warnings else None
                     connection.execute(
-                        f"""
-                        INSERT INTO {feature_storage.FEATURE_TABLES[name]}(image_id, config_id, vector_json, vector_norm, warning)
+                        """
+                        INSERT INTO image_feature_vectors(image_id, config_id, vector_json, vector_norm, warning)
                         VALUES (?, ?, ?, ?, ?)
                         """,
                         (

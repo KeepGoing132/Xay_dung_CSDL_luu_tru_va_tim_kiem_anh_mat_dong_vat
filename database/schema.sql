@@ -1,4 +1,4 @@
--- Fixed demo schema: one database, ten tables. No migration history table.
+-- Fixed demo schema: one database, seven tables. No migration history table.
 PRAGMA foreign_keys = ON;
 
 
@@ -67,89 +67,16 @@ CREATE TABLE IF NOT EXISTS application_state (
     gallery_revision INTEGER NOT NULL DEFAULT 0 CHECK (gallery_revision >= 0)
 );
 
-CREATE TABLE IF NOT EXISTS hog_pca_features (
+CREATE TABLE IF NOT EXISTS image_feature_vectors (
     image_id INTEGER NOT NULL REFERENCES images(image_id) ON DELETE RESTRICT,
     config_id INTEGER NOT NULL REFERENCES feature_configurations(config_id) ON DELETE RESTRICT,
-    vector_json TEXT NOT NULL,
+    vector_json TEXT NOT NULL CHECK (json_valid(vector_json) AND json_type(vector_json) = 'array'),
     vector_norm REAL NOT NULL CHECK (vector_norm >= 0),
     warning TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (image_id, config_id)
 );
-CREATE INDEX IF NOT EXISTS idx_hog_pca_features_config_id_image_id ON hog_pca_features(config_id, image_id);
-
-CREATE TRIGGER IF NOT EXISTS trg_hog_pca_features_before_insert_check_feature_type
-BEFORE INSERT ON hog_pca_features
-WHEN (SELECT feature_type FROM feature_configurations WHERE config_id = NEW.config_id) IS NOT 'HOG'
-BEGIN SELECT RAISE(ABORT, 'Feature configuration does not match descriptor table'); END;
-
-CREATE TRIGGER IF NOT EXISTS trg_hog_pca_features_before_update_check_feature_type
-BEFORE UPDATE ON hog_pca_features
-WHEN (SELECT feature_type FROM feature_configurations WHERE config_id = NEW.config_id) IS NOT 'HOG'
-BEGIN SELECT RAISE(ABORT, 'Feature configuration does not match descriptor table'); END;
-
-CREATE TABLE IF NOT EXISTS spatial_hsv_features (
-    image_id INTEGER NOT NULL REFERENCES images(image_id) ON DELETE RESTRICT,
-    config_id INTEGER NOT NULL REFERENCES feature_configurations(config_id) ON DELETE RESTRICT,
-    vector_json TEXT NOT NULL,
-    vector_norm REAL NOT NULL CHECK (vector_norm >= 0),
-    warning TEXT,
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    PRIMARY KEY (image_id, config_id)
-);
-CREATE INDEX IF NOT EXISTS idx_spatial_hsv_features_config_id_image_id ON spatial_hsv_features(config_id, image_id);
-
-CREATE TRIGGER IF NOT EXISTS trg_spatial_hsv_features_before_insert_check_feature_type
-BEFORE INSERT ON spatial_hsv_features
-WHEN (SELECT feature_type FROM feature_configurations WHERE config_id = NEW.config_id) IS NOT 'SPATIAL_HSV'
-BEGIN SELECT RAISE(ABORT, 'Feature configuration does not match descriptor table'); END;
-
-CREATE TRIGGER IF NOT EXISTS trg_spatial_hsv_features_before_update_check_feature_type
-BEFORE UPDATE ON spatial_hsv_features
-WHEN (SELECT feature_type FROM feature_configurations WHERE config_id = NEW.config_id) IS NOT 'SPATIAL_HSV'
-BEGIN SELECT RAISE(ABORT, 'Feature configuration does not match descriptor table'); END;
-
-CREATE TABLE IF NOT EXISTS rootsift_vlad_features (
-    image_id INTEGER NOT NULL REFERENCES images(image_id) ON DELETE RESTRICT,
-    config_id INTEGER NOT NULL REFERENCES feature_configurations(config_id) ON DELETE RESTRICT,
-    vector_json TEXT NOT NULL,
-    vector_norm REAL NOT NULL CHECK (vector_norm >= 0),
-    warning TEXT,
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    PRIMARY KEY (image_id, config_id)
-);
-CREATE INDEX IF NOT EXISTS idx_rootsift_vlad_features_config_id_image_id ON rootsift_vlad_features(config_id, image_id);
-
-CREATE TRIGGER IF NOT EXISTS trg_rootsift_vlad_features_before_insert_check_feature_type
-BEFORE INSERT ON rootsift_vlad_features
-WHEN (SELECT feature_type FROM feature_configurations WHERE config_id = NEW.config_id) IS NOT 'ROOTSIFT_VLAD'
-BEGIN SELECT RAISE(ABORT, 'Feature configuration does not match descriptor table'); END;
-
-CREATE TRIGGER IF NOT EXISTS trg_rootsift_vlad_features_before_update_check_feature_type
-BEFORE UPDATE ON rootsift_vlad_features
-WHEN (SELECT feature_type FROM feature_configurations WHERE config_id = NEW.config_id) IS NOT 'ROOTSIFT_VLAD'
-BEGIN SELECT RAISE(ABORT, 'Feature configuration does not match descriptor table'); END;
-
-CREATE TABLE IF NOT EXISTS gabor_features (
-    image_id INTEGER NOT NULL REFERENCES images(image_id) ON DELETE RESTRICT,
-    config_id INTEGER NOT NULL REFERENCES feature_configurations(config_id) ON DELETE RESTRICT,
-    vector_json TEXT NOT NULL,
-    vector_norm REAL NOT NULL CHECK (vector_norm >= 0),
-    warning TEXT,
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    PRIMARY KEY (image_id, config_id)
-);
-CREATE INDEX IF NOT EXISTS idx_gabor_features_config_id_image_id ON gabor_features(config_id, image_id);
-
-CREATE TRIGGER IF NOT EXISTS trg_gabor_features_before_insert_check_feature_type
-BEFORE INSERT ON gabor_features
-WHEN (SELECT feature_type FROM feature_configurations WHERE config_id = NEW.config_id) IS NOT 'GABOR'
-BEGIN SELECT RAISE(ABORT, 'Feature configuration does not match descriptor table'); END;
-
-CREATE TRIGGER IF NOT EXISTS trg_gabor_features_before_update_check_feature_type
-BEFORE UPDATE ON gabor_features
-WHEN (SELECT feature_type FROM feature_configurations WHERE config_id = NEW.config_id) IS NOT 'GABOR'
-BEGIN SELECT RAISE(ABORT, 'Feature configuration does not match descriptor table'); END;
+CREATE INDEX IF NOT EXISTS idx_image_feature_vectors_config_id_image_id ON image_feature_vectors(config_id, image_id);
 
 CREATE INDEX IF NOT EXISTS idx_images_split_active_quality_status ON images(split, active, quality_status);
 
@@ -197,55 +124,19 @@ CREATE TRIGGER IF NOT EXISTS trg_feature_configurations_after_delete_increment_r
 AFTER DELETE ON feature_configurations
 BEGIN UPDATE application_state SET gallery_revision = gallery_revision + 1 WHERE id = 1; END;
 
-CREATE TRIGGER IF NOT EXISTS trg_hog_pca_features_after_insert_increment_revision
-AFTER INSERT ON hog_pca_features
+CREATE TRIGGER IF NOT EXISTS trg_image_feature_vectors_after_insert_increment_revision
+AFTER INSERT ON image_feature_vectors
 BEGIN UPDATE application_state SET gallery_revision = gallery_revision + 1 WHERE id = 1; END;
 
-CREATE TRIGGER IF NOT EXISTS trg_hog_pca_features_after_update_increment_revision
-AFTER UPDATE ON hog_pca_features
+CREATE TRIGGER IF NOT EXISTS trg_image_feature_vectors_after_update_increment_revision
+AFTER UPDATE ON image_feature_vectors
 BEGIN UPDATE application_state SET gallery_revision = gallery_revision + 1 WHERE id = 1; END;
 
-CREATE TRIGGER IF NOT EXISTS trg_hog_pca_features_after_delete_increment_revision
-AFTER DELETE ON hog_pca_features
-BEGIN UPDATE application_state SET gallery_revision = gallery_revision + 1 WHERE id = 1; END;
-
-CREATE TRIGGER IF NOT EXISTS trg_spatial_hsv_features_after_insert_increment_revision
-AFTER INSERT ON spatial_hsv_features
-BEGIN UPDATE application_state SET gallery_revision = gallery_revision + 1 WHERE id = 1; END;
-
-CREATE TRIGGER IF NOT EXISTS trg_spatial_hsv_features_after_update_increment_revision
-AFTER UPDATE ON spatial_hsv_features
-BEGIN UPDATE application_state SET gallery_revision = gallery_revision + 1 WHERE id = 1; END;
-
-CREATE TRIGGER IF NOT EXISTS trg_spatial_hsv_features_after_delete_increment_revision
-AFTER DELETE ON spatial_hsv_features
-BEGIN UPDATE application_state SET gallery_revision = gallery_revision + 1 WHERE id = 1; END;
-
-CREATE TRIGGER IF NOT EXISTS trg_rootsift_vlad_features_after_insert_increment_revision
-AFTER INSERT ON rootsift_vlad_features
-BEGIN UPDATE application_state SET gallery_revision = gallery_revision + 1 WHERE id = 1; END;
-
-CREATE TRIGGER IF NOT EXISTS trg_rootsift_vlad_features_after_update_increment_revision
-AFTER UPDATE ON rootsift_vlad_features
-BEGIN UPDATE application_state SET gallery_revision = gallery_revision + 1 WHERE id = 1; END;
-
-CREATE TRIGGER IF NOT EXISTS trg_rootsift_vlad_features_after_delete_increment_revision
-AFTER DELETE ON rootsift_vlad_features
-BEGIN UPDATE application_state SET gallery_revision = gallery_revision + 1 WHERE id = 1; END;
-
-CREATE TRIGGER IF NOT EXISTS trg_gabor_features_after_insert_increment_revision
-AFTER INSERT ON gabor_features
-BEGIN UPDATE application_state SET gallery_revision = gallery_revision + 1 WHERE id = 1; END;
-
-CREATE TRIGGER IF NOT EXISTS trg_gabor_features_after_update_increment_revision
-AFTER UPDATE ON gabor_features
-BEGIN UPDATE application_state SET gallery_revision = gallery_revision + 1 WHERE id = 1; END;
-
-CREATE TRIGGER IF NOT EXISTS trg_gabor_features_after_delete_increment_revision
-AFTER DELETE ON gabor_features
+CREATE TRIGGER IF NOT EXISTS trg_image_feature_vectors_after_delete_increment_revision
+AFTER DELETE ON image_feature_vectors
 BEGIN UPDATE application_state SET gallery_revision = gallery_revision + 1 WHERE id = 1; END;
 
 CREATE TRIGGER IF NOT EXISTS trg_feature_configurations_before_update_protect_stored_vectors
 BEFORE UPDATE ON feature_configurations
-WHEN EXISTS (SELECT 1 FROM hog_pca_features WHERE config_id = OLD.config_id UNION ALL SELECT 1 FROM spatial_hsv_features WHERE config_id = OLD.config_id UNION ALL SELECT 1 FROM rootsift_vlad_features WHERE config_id = OLD.config_id UNION ALL SELECT 1 FROM gabor_features WHERE config_id = OLD.config_id)
+WHEN EXISTS (SELECT 1 FROM image_feature_vectors WHERE config_id = OLD.config_id)
 BEGIN SELECT RAISE(ABORT, 'Stored descriptor configurations are immutable'); END;
