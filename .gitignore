@@ -1,7 +1,6 @@
 # Runtime: trình thông dịch Python, môi trường ảo, dữ liệu và trọng số model
 /tmp/
-/data/*
-!/data/foreground4_hogpca512.db
+/data/
 .venv/
 animal_face_model/*.onnx
 /animal_face_model/runtime-directml/
