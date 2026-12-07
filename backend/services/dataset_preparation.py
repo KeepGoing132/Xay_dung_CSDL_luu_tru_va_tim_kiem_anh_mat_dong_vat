@@ -6,7 +6,7 @@ from ..learning.calibration_preparation import prepare_calibration
 from ..common.config import OFFICIAL_MASK_DIRECTORY
 
 # Kiểm tra ảnh nguồn chuẩn hóa, dựng manifest mask gallery rồi fit calibration.
-def prepare_manifest_calibration(config, *, allow_partial=False):
+def prepare_manifest_calibration(config, *, allow_partial=False, progress=None):
     source_manifest = config.source_manifest_path
     with source_manifest.open(encoding="utf-8-sig", newline="") as stream:
         sources = list(csv.DictReader(stream))
@@ -22,4 +22,7 @@ def prepare_manifest_calibration(config, *, allow_partial=False):
     _, rows, _ = build_manifest(config, source_manifest, cutouts, allow_partial=allow_partial, reviewed=True,
                                 source_splits={"gallery"})
     # Source approval permits fitting; retrieval still requires separate mask review.
-    return prepare_calibration(config, rows, workers=4)
+    options = {'workers': 4}
+    if progress is not None:
+        options['progress'] = progress
+    return prepare_calibration(config, rows, **options)

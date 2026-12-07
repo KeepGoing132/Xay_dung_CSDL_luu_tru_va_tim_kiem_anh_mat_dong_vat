@@ -122,7 +122,7 @@ def with_pca_specs(config, specs):
             metadata_sha256=sha256(path.read_bytes()).hexdigest())
         return result
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        raise invalid('CONFIG_MISMATCH', 'Thiếu hoặc sai PCA HOG; chạy scripts/prepare_hog_pca.py', reason=str(exc)) from exc
+        raise invalid('CONFIG_MISMATCH', 'Thiếu hoặc sai PCA HOG; chuẩn bị tại trang Xử lý ảnh. Nếu profile đã có dữ liệu, cần khôi phục đúng mô hình PCA.', reason=str(exc)) from exc
 
 
 # Gắn model PCA đã nạp vào bundle HOG để trích đặc trưng giảm chiều.

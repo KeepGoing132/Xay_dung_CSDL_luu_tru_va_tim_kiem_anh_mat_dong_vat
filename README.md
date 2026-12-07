@@ -138,7 +138,17 @@ SHA-256 `5600024376…`; bản gốc tải tại trang release v0.0.0 của remb
 .venv/Scripts/python.exe scripts/prepare_dataset.py
 ```
 
-Chỉ khi cần học lại PCA từ đầu mới phải chuẩn bị baseline tạm thời:
+Trên trang **Xử lý ảnh**, nút **Trích đặc trưng và lưu CSDL** (hoặc **Chạy cả hai bước**)
+tự chuẩn bị PCA theo số chiều của profile, codebook VLAD và thang khoảng cách nếu chưa có.
+PCA học trực tiếp từ HOG của các mask gallery, không cần tạo database baseline.
+PCA512 cần ít nhất 513 ảnh gallery đã tách nền và đủ hạng số; không dùng validation/test.
+Lần đầu có thể lâu hơn; giao diện hiển thị bước trích HOG, học PCA và chuẩn bị tham số.
+Tham số hợp lệ được nạp lại; thiếu/hỏng PCA của profile đã có dữ liệu phải khôi phục bản sao lưu,
+không tự học lại và làm lệch vector đã lưu. Nút dừng được kiểm tra giữa các ảnh và trước khi lưu PCA;
+phép phân rã ma trận đang chạy sẽ hoàn tất trước khi dừng.
+
+CLI `scripts/prepare_hog_pca.py` vẫn phục vụ thí nghiệm so sánh các số chiều và chọn trên validation.
+Chỉ luồng thực nghiệm này cần chuẩn bị baseline tạm thời:
 
 ```powershell
 $env:CBIR_PROFILE = 'foreground4-v1'

@@ -255,7 +255,13 @@ class DatasetProcessingService:
                 update(completed=completed, total=total, source=source, created=created, skipped=skipped, failed=failed)
 
             from .dataset_preparation import prepare_manifest_calibration
-            prepare_manifest_calibration(self.config)
+            def preparing(**changes):
+                if cancelled.is_set():
+                    raise ProcessingCancelled()
+                update(**changes)
+
+            prepare_manifest_calibration(self.config, progress=preparing)
+            preparing(phase='extract_features', completed=0, total=0, source='')
             result["import"] = run_import(self.config, self.config.source_manifest_path,
                                            self.cutouts, self.config.default_manifest_path,
                                            allow_partial=limit is not None, progress=importing, limit=limit)

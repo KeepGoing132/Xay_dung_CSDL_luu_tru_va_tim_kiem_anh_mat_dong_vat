@@ -12,6 +12,7 @@ from ..services.ingestion import IngestionService
 from ..common.models import BundleConfig, FeatureConfig
 from ..core.preprocessing import preprocess_image
 from .pca import attach_projection, with_pca_specs
+from .pca_preparation import prepare_hog_pca
 
 # Dựng BundleConfig cho các descriptor và gắn model PCA đã đóng băng.
 def descriptor_bundle(config, specs):
@@ -56,7 +57,7 @@ def prepare_codebook(config, specs, gallery, workers=1):
 
 
 # Fit calibration gallery-only, tái dùng artifact cũ nếu gallery không đổi.
-def prepare_calibration(config, rows, minimum_gallery=500, workers=1):
+def prepare_calibration(config, rows, minimum_gallery=500, workers=1, progress=None):
     specs = feature_specs_for(config.bundle_name, config.preprocess_version)
     path = calibration_path(config)
     groups, paths = {}, set()
@@ -71,10 +72,16 @@ def prepare_calibration(config, rows, minimum_gallery=500, workers=1):
                      key=lambda row: row["relative_path"])
     if len(gallery) < minimum_gallery:
         raise ValueError(f"Need {minimum_gallery} approved gallery images, got {len(gallery)}")
+    # Prepare PCA directly from masks before any projected descriptors are needed.
+    specs = prepare_hog_pca(config, specs, gallery, workers=workers, progress=progress)
+    if progress:
+        progress(phase='prepare_codebook', completed=0, total=0, source='')
     # Codebook VLAD phải đóng băng trước khi trích vector, nên fit ngay tại đây, gallery-only.
     prepare_codebook(config, specs, gallery, workers=workers)
     specs = with_codebook_specs(config, specs)
     specs = with_pca_specs(config, specs)
+    if progress:
+        progress(phase='prepare_calibration', completed=0, total=0, source='')
     source_records = []
     digest_records = []
     for row in gallery:
@@ -103,6 +110,9 @@ def prepare_calibration(config, rows, minimum_gallery=500, workers=1):
             seen_pixels.add(pixel_hash)
             for key, vector in computed.items():
                 vectors[key].append(vector)
+            if progress:
+                progress(phase='prepare_calibration', completed=index, total=len(gallery),
+                         source=gallery[index-1]['relative_path'])
             if index % 25 == 0:
                 print(f"Calibration descriptors {index}/{len(gallery)}", flush=True)
     if workers > 1:

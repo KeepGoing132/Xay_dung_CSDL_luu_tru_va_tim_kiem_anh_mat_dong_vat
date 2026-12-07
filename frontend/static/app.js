@@ -552,7 +552,11 @@
 
     const job = data.job;
     const statuses = { running: "Đang chạy", completed: "Hoàn tất", failed: "Có lỗi", cancelled: "Đã dừng", interrupted: "Bị gián đoạn" };
-    const phases = { starting: "Đang chuẩn bị xử lý ảnh", remove_background: "Tách nền ảnh nguồn", extract_features: "Trích đặc trưng và lưu vào cơ sở dữ liệu" };
+    const phases = { starting: "Đang chuẩn bị xử lý ảnh", remove_background: "Tách nền ảnh nguồn",
+      prepare_pca: "Kiểm tra mô hình PCA cho HOG", pca_extract: "Trích HOG gallery để học PCA",
+      pca_fit: "Học PCA từ gallery", pca_save: "Lưu mô hình PCA",
+      prepare_codebook: "Chuẩn bị codebook VLAD", prepare_calibration: "Chuẩn bị thang khoảng cách",
+      extract_features: "Trích đặc trưng và lưu vào cơ sở dữ liệu" };
     $("#processing-job-status").textContent = job ? (statuses[job.status] || job.status) : "Chưa có tác vụ";
     $("#processing-job-status").dataset.state = job?.status || "idle";
     $("#processing-job").textContent = job ? (phases[job.phase] || "Xử lý ảnh")
