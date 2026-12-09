@@ -141,7 +141,7 @@ class Scores:
 @dataclass(frozen=True)
 class Candidate:
     image_id: int
-    processed_path: str
+    cutout_path: str
     species_name: str | None
     features: FeatureBundle
 
@@ -149,7 +149,7 @@ class Candidate:
 @dataclass(frozen=True)
 class RejectedCandidate:
     image_id: int
-    processed_path: str
+    cutout_path: str
     reason: str
 
 
@@ -171,7 +171,7 @@ class SearchRequest:
 class SearchItem:
     rank: int
     image_id: int
-    processed_path: str
+    cutout_path: str
     species_name: str | None
     scores: Scores
 
@@ -179,7 +179,6 @@ class SearchItem:
 @dataclass(frozen=True)
 class SearchResponse:
     query_id: int
-    query_path: str
     items: tuple[SearchItem, ...]
     effective_weights: Weights
     candidate_count: int
@@ -204,24 +203,6 @@ class ImportSummary:
     skipped: int
     failed: int
     errors: tuple[ImportErrorRecord, ...]
-
-
-@dataclass(frozen=True)
-class ImageMetadata:
-    species_name: str | None
-    original_path: str
-    processed_path: str
-    original_sha256: str
-    processed_sha256: str
-    source_url: str | None
-    license_note: str | None
-    split: str
-    group_id: str
-    crop: CropBox
-    preprocess_version: str
-    quality_status: str
-    active: bool
-    review_note: str | None = None
 
 
 @dataclass(frozen=True)

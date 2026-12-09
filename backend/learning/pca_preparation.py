@@ -49,7 +49,7 @@ def prepare_hog_pca(config, specs, gallery, *, workers=1, progress=None):
         raise ValueError('Thiếu PCA của profile đã chuẩn bị; hãy khôi phục hog_pca.json và hog_pca.npz từ bản sao lưu')
     if config.db_path.exists():
         from ..storage.repository import Repository
-        if any(row['name'] == specs['hog']['name'] for row in Repository(config).registered_configs()):
+        if Repository(config).has_bound_model():
             raise ValueError('Profile đã đăng ký PCA trong DB; hãy khôi phục mô hình cũ hoặc tạo profile mới')
     if len(gallery) <= config.pca_components:
         raise ValueError(f'PCA {config.pca_components} chiều cần ít nhất {config.pca_components + 1} ảnh gallery hợp lệ')

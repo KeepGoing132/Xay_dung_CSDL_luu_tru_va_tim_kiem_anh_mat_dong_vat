@@ -1,4 +1,3 @@
-import csv
 from io import BytesIO
 from pathlib import Path
 
@@ -7,8 +6,6 @@ from PIL import Image
 import pytest
 from starlette.testclient import TestClient
 
-from backend.common.config import REMOVED_REVIEW_NOTE, SOURCE_PREPROCESS_VERSION
-from backend.core.preprocessing import preprocess_image
 from backend.common.errors import AppError
 from backend.learning.calibration_preparation import prepare_calibration
 from backend.services.gallery_service import GalleryService
@@ -48,7 +45,7 @@ def fake_model(calls):
 @pytest.fixture
 def gallery(app_config, monkeypatch):
     service, rows = sources(app_config)
-    masks = [{**row, "relative_path": app_config.relative_to_data(service.cutout_path(row))} for row in rows]
+    masks = [{**row, "relative_path": app_config.relative_to_data(service.cutout_path({'source_path': row['relative_path'], 'cutout_path': None}))} for row in rows]
     prepare_calibration(app_config, masks, minimum_gallery=5)
     repository = Repository(app_config)
     repository.create_schema()
@@ -75,10 +72,9 @@ def test_added_images_wait_for_review_then_join_search(gallery):
     ids = [item["image_id"] for item in result["added"]]
     assert service.update(ids, "approve")["updated"] == 2
     assert candidate_count(search) == before + 2
-    with service.config.additions_manifest_path.open(encoding="utf-8-sig", newline="") as stream:
-        rows = list(csv.DictReader(stream))
-    assert [row["quality_status"] for row in rows] == ["approved", "approved"]
-    assert all(row["species_name"] == "red fox" for row in rows)
+    rows = service.repository.image_records(ids).values()
+    assert all(row["status"] == "approved" and row["species_name"] == "red fox" for row in rows)
+    assert not service.config.additions_manifest_path.exists()
     path = service.image_path(ids[0], "cutout")
     with Image.open(path) as image:
         assert image.mode == "RGBA" and image.size == (512, 512)
@@ -110,11 +106,10 @@ def test_remove_and_restore_original_images(gallery):
     service.update([target], "restore")
     assert candidate_count(search) == 5
     # Ảnh gốc bị loại vì lý do khác không được khôi phục từ trang gallery.
-    service.repository.set_image_qualities([(service.repository.image_records([target])[target]["original_sha256"],
-                                              "rejected", "Mask lỗi")])
+    service.repository.set_statuses([(target, "approved", "rejected")])
     with pytest.raises(AppError):
         service.update([target], "restore")
-    assert service.repository.image_records([target])[target]["review_note"] != REMOVED_REVIEW_NOTE
+    assert service.repository.image_records([target])[target]["status"] == "rejected"
 
 
 def test_model_failure_is_reported(gallery, monkeypatch):
@@ -161,17 +156,8 @@ def drop_into_source_folder(config, relative, payload):
 def test_scan_finds_new_files_in_source_folder_and_imports_them(gallery):
     service, search, _ = gallery
     config = service.config
-    # Manifest nguồn thật có cột pixel_sha256 (RGB 512 đã chuẩn hóa); thêm vào fixture để kiểm tra trùng.
-    with config.source_manifest_path.open(encoding="utf-8-sig", newline="") as stream:
-        rows = list(csv.DictReader(stream))
-    for row in rows:
-        row["pixel_sha256"] = preprocess_image(config.resolve_data_path(row["relative_path"]).read_bytes(), None,
-                                               preprocess_version=SOURCE_PREPROCESS_VERSION).pixel_sha256
-    with config.source_manifest_path.open("w", encoding="utf-8", newline="") as stream:
-        writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
-        writer.writeheader()
-        writer.writerows(rows)
-    assert service.scan()["total"] == 0, "ảnh trong manifest nguồn không bị coi là mới"
+    config.source_manifest_path.unlink()
+    assert service.scan()["total"] == 0
     fox = drop_into_source_folder(config, "red fox/new1.jpg", png(10))
     loose = drop_into_source_folder(config, "loose.png", png(11))
     copy = drop_into_source_folder(config, "cat/copy-of-gallery.png",
@@ -192,8 +178,9 @@ def test_scan_finds_new_files_in_source_folder_and_imports_them(gallery):
     assert not again["added"] and again["errors"][0]["code"] == "DUPLICATE_IMAGE"
     with pytest.raises(AppError):
         service.import_scanned(["manifests/" + config.additions_manifest_path.name])
-    with config.additions_manifest_path.open(encoding="utf-8-sig", newline="") as stream:
-        assert {row["scanned_from"] for row in csv.DictReader(stream)} == {fox, loose}
+    scanned_sources = {row["source_path"] for row in service.repository.audit_image_records()
+                       if row["source_kind"] == "upload"}
+    assert scanned_sources == {fox, loose}
     service.update([item["image_id"] for item in service.listing("pending")["items"]], "approve")
     assert candidate_count(search) == 7
 

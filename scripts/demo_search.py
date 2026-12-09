@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import csv
 import json
 from pathlib import Path
 import sys
@@ -12,20 +11,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from backend.common.config import AppConfig, PROFILE_SETTINGS, default_weights_for
 from backend.common.models import SearchRequest, Weights
 from backend.storage.repository import Repository
+from backend.core.preprocessing import preprocess_image
 from backend.services.search_service import SearchService
 
 
-# Chọn ảnh đánh giá ngoài gallery; profile PCA dùng validation, baseline dùng test.
 def default_query(config: AppConfig) -> Path:
-    manifest = config.source_manifest_path
-    with manifest.open("r", encoding="utf-8-sig", newline="") as stream:
-        rows = list(csv.DictReader(stream))
-    preferred_split = "validation" if config.pca_components else "test"
-    row = next((row for split in (preferred_split, "test", "validation")
-                for row in rows if row["split"] == split), None)
-    if row is None:
-        raise ValueError("Manifest không có ảnh validation/test; hãy truyền --query đường_dẫn_ảnh")
-    return config.resolve_data_path(row["relative_path"])
+    for row in Repository(config).source_records():
+        if row['status'] == 'pending':
+            path = config.resolve_data_path(row['source_path'])
+            if path.is_file():
+                return path
+    raise ValueError('Kho không có ảnh nguồn chờ duyệt; hãy truyền --query đường_dẫn_ảnh')
 
 
 # Ghép ảnh truy vấn và top 5 kết quả kèm nhãn/điểm thành contact sheet JPEG.
@@ -35,11 +31,17 @@ def make_sheet(config: AppConfig, query: Path, response, output: Path) -> None:
     font = ImageFont.load_default()
     draw = ImageDraw.Draw(sheet)
     images = [("QUERY", query, None)] + [
-        (f"#{item.rank} ID {item.image_id}", config.resolve_data_path(item.processed_path), item.scores.total)
+        (f"#{item.rank} ID {item.image_id}", config.resolve_data_path(item.cutout_path), item.scores.total)
         for item in response.items
     ]
     for index, (label, path, score) in enumerate(images):
-        image = Image.open(path).convert("RGB").resize((160, 160), Image.Resampling.LANCZOS)
+        if score is None:
+            with Image.open(path) as original:
+                pixels = original.convert('RGB')
+        else:
+            pixels = Image.fromarray(preprocess_image(path.read_bytes(),
+                                      preprocess_version=config.preprocess_version).rgb)
+        image = pixels.resize((160, 160), Image.Resampling.LANCZOS)
         x = index * tile + 10
         sheet.paste(image, (x, 10))
         draw.text((x, 180), label, fill="white", font=font)
@@ -80,7 +82,7 @@ def main() -> None:
                 "rank": item.rank,
                 "image_id": item.image_id,
                 "species": item.species_name,
-                "path": item.processed_path,
+                "path": item.cutout_path,
                 "scores": {**item.scores.as_dict(), "total": item.scores.total},
             }
             for item in response.items

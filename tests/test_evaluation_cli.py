@@ -58,8 +58,8 @@ def test_selected_weights_require_validation_and_matching_dataset(evaluation_cli
     monkeypatch.setattr('sys.argv', ['evaluate.py', '--split', 'test', '--use-selected-weights'])
     evaluate.main()
     assert 'E_SELECTED' in calls[-1][1]
-    path = evaluate.AppConfig.default().selected_weights_path
-    assert path.read_bytes() == (output / 'selected_weights.json').read_bytes()
+    path = output / 'selected_weights.json'
+    assert not evaluate.AppConfig.default().selected_weights_path.exists()
     selected = json.loads(path.read_text())
     selected['signature']['manifest_sha256'] = 'changed'
     path.write_text(json.dumps(selected))
@@ -88,7 +88,8 @@ def test_queries_sharing_a_group_read_their_own_source(app_config, monkeypatch):
     monkeypatch.setattr(evaluate, 'extract_features', lambda *args: None)
     monkeypatch.setattr(evaluate, 'rank_scored_candidates', lambda *args: [])
     # Also accept a custom manifest using a mask path, with exact per-image lookup.
-    queries = [rows[0], {**rows[1], 'relative_path': app_config.relative_to_data(service.cutout_path(rows[1]))}]
+    mask = service.cutout_path({'source_path': rows[1]['relative_path'], 'cutout_path': None})
+    queries = [rows[0], {**rows[1], 'relative_path': app_config.relative_to_data(mask)}]
     _, metrics = evaluate.evaluate_runs(queries, {'fixed': Weights()}, app_config, None, [])
     assert payloads == [b'\x00', b'\x01']
     assert metrics[0]['n_failed'] == 0

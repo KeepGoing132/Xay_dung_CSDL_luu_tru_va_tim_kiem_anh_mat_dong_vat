@@ -47,7 +47,7 @@ def sources(config, count=6):
         mask = image.convert('RGBA')
         alpha = np.full((512,512),255,dtype=np.uint8); alpha[:30]=0
         mask.putalpha(Image.fromarray(alpha))
-        target = service.cutout_path(row);target.parent.mkdir(parents=True,exist_ok=True);mask.save(target)
+        target = service.cutout_path({"source_path": relative, "cutout_path": None});target.parent.mkdir(parents=True,exist_ok=True);mask.save(target)
         rows.append(row)
     with config.source_manifest_path.open('w',encoding='utf-8',newline='') as stream:
         writer=csv.DictWriter(stream,fieldnames=fields);writer.writeheader();writer.writerows(rows)
@@ -57,7 +57,7 @@ def sources(config, count=6):
 @pytest.fixture
 def ready(app_config):
     service, rows = sources(app_config)
-    masks=[{**row,'relative_path':app_config.relative_to_data(service.cutout_path(row))} for row in rows]
+    masks=[{**row,'relative_path':app_config.relative_to_data(service.cutout_path({'source_path': row['relative_path'], 'cutout_path': None}))} for row in rows]
     prepare_calibration(app_config,masks,minimum_gallery=5)
     repo=Repository(app_config);repo.create_schema()
     summary=IngestionService(app_config,repo).import_rows(masks)
@@ -87,10 +87,11 @@ def test_database_accepts_only_the_four_supported_feature_types(app_config):
     repo.create_schema()
     repo.create_schema()
     with repo.connect() as db:
+        db.execute("INSERT INTO images(source_path,source_kind) VALUES ('one.png','dataset')")
         for name in ('HOG', 'SPATIAL_HSV', 'ROOTSIFT_VLAD', 'GABOR'):
-            db.execute("INSERT INTO feature_configurations(name,feature_type,dimension,parameters_json,preprocess_version) VALUES (?,?,1,'{}','fixture')", (name, name))
+            db.execute("INSERT INTO features VALUES (1,?,zeroblob(8))", (name,))
         with pytest.raises(sqlite3.IntegrityError):
-            db.execute("INSERT INTO feature_configurations(name,feature_type,dimension,parameters_json,preprocess_version) VALUES ('extra','UNKNOWN',1,'{}','fixture')")
+            db.execute("INSERT INTO features VALUES (1,'UNKNOWN',zeroblob(8))")
         assert db.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
         assert not db.execute('PRAGMA foreign_key_check').fetchall()
 
@@ -156,44 +157,48 @@ def test_top_five_unique_ties_and_all_species():
 
 def test_import_search_history_cache_and_missing_files(ready,monkeypatch):
     service,rows,masks,repo=ready
-    # IngestionService.import_rows nhập đúng các hàng được đưa; chính sách chỉ-gallery nằm ở
-    # run_import (xem test_import_never_stores_test_split).
-    assert repo.dataset_integrity()['vector_count']==24
-    monkeypatch.setattr(DatasetProcessingService,'query_cutout',lambda self,payload,crop=None:service.cutout_path(rows[-1]).read_bytes())
+    assert repo.dataset_integrity()['vector_count']==20
+    monkeypatch.setattr(DatasetProcessingService,'query_cutout',lambda self,payload,crop=None:service.cutout_path({'source_path': rows[-1]['relative_path'], 'cutout_path': None}).read_bytes())
     search=SearchService(service.config,repo)
     response=search.search(SearchRequest(service.config.resolve_data_path(rows[-1]['relative_path']).read_bytes()))
     assert response.candidate_count==5 and len({i.image_id for i in response.items})==5
     assert set(response.query_features.vectors)==set(FEATURE_KEYS)
     stored=repo.get_search_items(response.query_id)
-    assert set(stored[0]['scores'])==set(FEATURE_KEYS)|{'total'}
+    assert [item['total_score'] for item in stored] == [item.scores.total for item in response.items]
     loaded=search.load_gallery()[0]
-    target=service.config.resolve_data_path(loaded.candidates[0].processed_path)
+    target=service.config.resolve_data_path(loaded.candidates[0].cutout_path)
     payload=target.read_bytes();target.unlink()
     broken=search.load_gallery()[0]
     assert len(broken.candidates)==4 and broken.rejected[0].image_id==loaded.candidates[0].image_id
     with pytest.raises(AppError):search.search(SearchRequest(b'ignored by test stub'))
     target.write_bytes(payload)
     assert len(search.load_gallery()[0].candidates)==5
-    with repo.connect() as db:
-        config_id=next(iter(repo.ensure_bundle().config_ids.values()))
-        db.execute("UPDATE image_feature_vectors SET vector_json='[0]' WHERE image_id=1 AND config_id=?",(config_id,));db.commit()
-    assert len(search.load_gallery()[0].candidates)==4
+    target_id = loaded.candidates[0].image_id
+    repo.set_statuses([(target_id, 'approved', 'removed')])
+    assert len(search.load_gallery()[0].candidates) == 4
+    assert len(repo.get_search_items(response.query_id)) == 5
 
 
-def test_pipeline_paths_unassigned_and_no_implicit_mask_approval(app_config):
-    from backend.services.background_import import build_manifest,run_import
-    service,rows=sources(app_config,7)
-    rows[-1]['split']='unassigned'
-    with app_config.source_manifest_path.open('w',encoding='utf-8',newline='') as stream:
-        writer=csv.DictWriter(stream,fieldnames=list(rows[0]));writer.writeheader();writer.writerows(rows)
-    _,masks,missing=build_manifest(app_config,app_config.source_manifest_path,service.cutouts)
-    assert len(masks)==6 and not missing and all(r['quality_status']=='pending' for r in masks)
-    for row in masks:row['quality_status']='approved'
-    prepare_calibration(app_config,masks,minimum_gallery=5)
-    result=run_import(app_config,app_config.source_manifest_path,service.cutouts,app_config.default_manifest_path)
-    # Ch? gallery vào CSDL: 5 ảnh gallery × 4 vector; ảnh validation không nhập.
-    assert result['database_vectors']==20 and result['approved_candidates']==0
-    assert len(service.sources())==7
+def test_pipeline_uses_sqlite_and_does_not_implicitly_approve_sources(app_config):
+    from threading import Event
+    service, rows = sources(app_config, 6)
+    masks = [{**row, 'relative_path': app_config.relative_to_data(
+        service.cutout_path({'source_path': row['relative_path'], 'cutout_path': None}))} for row in rows]
+    prepare_calibration(app_config, masks, minimum_gallery=5)
+    repo = Repository(app_config)
+    repo.create_schema()
+    repo.ensure_bundle()
+    app_config.source_manifest_path.unlink()
+    for path in app_config.data_root.rglob('*.json'):
+        path.unlink()
+    result = service.run('extract_features', None, lambda **event: None, Event(), 'fixture')
+    assert result['import']['created'] == 6
+    assert repo.dataset_integrity()['vector_count'] == 24
+    catalog = service.catalog()
+    assert repo.gallery_counts()['active'] == 0 and catalog['imported'] == 6
+    assert service.review([catalog['items'][0]['source_id']], 'approved')['updated'] == 1
+    assert len(repo.load_candidates(repo.ensure_bundle()).candidates) == 1
+    assert not list(app_config.data_root.rglob('*.csv'))
 
 
 def test_frozen_calibration_rejects_changed_gallery(ready):
@@ -225,7 +230,7 @@ def test_web_single_config_search_and_initial_setup(ready,monkeypatch,app_config
     service,rows,masks,repo=ready;search=SearchService(app_config,repo)
     monkeypatch.setattr(web,'services',lambda:(app_config,repo,search))
     monkeypatch.setattr(web,'services_for_profile',lambda profile:(app_config,repo,search))
-    monkeypatch.setattr(DatasetProcessingService,'query_cutout',lambda self,payload,crop=None:service.cutout_path(rows[-1]).read_bytes())
+    monkeypatch.setattr(DatasetProcessingService,'query_cutout',lambda self,payload,crop=None:service.cutout_path({'source_path': rows[-1]['relative_path'], 'cutout_path': None}).read_bytes())
     with TestClient(web.app) as client:
         page=client.get('/');assert page.status_code==200
         assert 'profile-select' not in page.text and '12 bộ mô tả' not in page.text
@@ -250,49 +255,4 @@ def test_new_database_page_does_not_claim_retrieval_ready(app_config,monkeypatch
         assert not stats['acceptance_ready'] and not stats['calibration_ready']
     with repo.connect() as db:
         with pytest.raises(sqlite3.IntegrityError):
-            db.execute("INSERT INTO feature_configurations(name,feature_type,dimension,parameters_json,preprocess_version) VALUES ('bad','HSV',1,'{}','x')")
-
-
-def test_same_group_siblings_survive_import(app_config):
-    """Hai ảnh khác nhau cùng group_id (nhiều crop cùng trang nguồn) phải cùng sống sót."""
-    from backend.services.background_import import build_manifest,run_import
-    service,rows=sources(app_config)
-    rows[4]['group_id']=rows[3]['group_id']
-    with app_config.source_manifest_path.open('w',encoding='utf-8',newline='') as stream:
-        writer=csv.DictWriter(stream,fieldnames=list(rows[0]));writer.writeheader();writer.writerows(rows)
-    _,masks,missing=build_manifest(app_config,app_config.source_manifest_path,service.cutouts)
-    assert len(masks)==6 and not missing
-    for row in masks:row['quality_status']='approved'
-    prepare_calibration(app_config,masks,minimum_gallery=5)
-    result=run_import(app_config,app_config.source_manifest_path,service.cutouts,app_config.default_manifest_path)
-    assert result['created']==5
-    repo=Repository(app_config)
-    with repo.connect() as db:
-        active=db.execute("SELECT COUNT(*) FROM images WHERE active=1 AND quality_status='pending'").fetchone()[0]
-        rejected=db.execute("SELECT COUNT(*) FROM images WHERE quality_status='rejected'").fetchone()[0]
-        siblings=db.execute("SELECT group_id,COUNT(*) FROM images WHERE active=1 GROUP BY group_id HAVING COUNT(*)=2").fetchall()
-    assert (active,rejected,len(siblings))==(5,0,1)
-    catalog=service.catalog()
-    assert catalog['imported']==5
-    assert all(item['image_id'] is not None for item in catalog['items'][:5])
-    service.review([3],'approved')
-    with app_config.default_manifest_path.open(encoding='utf-8-sig',newline='') as stream:
-        decisions={row['relative_path']:row['quality_status'] for row in csv.DictReader(stream)}
-    assert decisions[app_config.relative_to_data(service.cutout_path(rows[3]))]=='approved'
-    assert decisions[app_config.relative_to_data(service.cutout_path(rows[4]))]=='pending'
-    catalog=service.catalog()
-    assert catalog['items'][3]['quality_status']=='approved'
-    assert catalog['items'][4]['quality_status']=='pending'
-
-
-def test_import_never_stores_test_split(app_config):
-    """Ảnh test là query đánh giá nên không được nhập đặc trưng vào CSDL."""
-    from backend.services.background_import import run_import
-    service,rows=sources(app_config)
-    for row in rows:row['split']='test'
-    with app_config.source_manifest_path.open('w',encoding='utf-8',newline='') as stream:
-        writer=csv.DictWriter(stream,fieldnames=list(rows[0]));writer.writeheader();writer.writerows(rows)
-    with pytest.raises(ValueError,match='No matching cutouts'):
-        run_import(app_config,app_config.source_manifest_path,service.cutouts,app_config.default_manifest_path)
-    repo=Repository(app_config);repo.create_schema()
-    assert repo.dataset_integrity()['image_count']==0
+            db.execute("INSERT INTO images(source_path,source_kind,status) VALUES ('foo.png','unknown','pending')")

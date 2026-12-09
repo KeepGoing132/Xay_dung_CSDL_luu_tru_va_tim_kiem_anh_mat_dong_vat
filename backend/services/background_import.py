@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import csv
 from datetime import datetime, timezone
-from hashlib import sha256
 import json
 from pathlib import Path
 
@@ -79,30 +78,22 @@ def run_import(config, source_manifest, cutouts_dir, manifest, *, allow_partial=
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f")
         backup = config.external_root / 'database-backups' / stamp / config.db_path.name
         repository.backup_to(backup)
-    # Ảnh nhập trỏ thẳng vào mask đang dùng ở background_removed/{profile}; checksum của mask
-    # được lưu trong bảng images nên sửa mask về sau bị phát hiện, không cần bản sao đóng băng.
-    existing = {}
-    for row in rows:
-        checksum = sha256(config.resolve_data_path(row["relative_path"]).read_bytes()).hexdigest()
-        existing[checksum] = row
     manifest.parent.mkdir(parents=True, exist_ok=True)
     prepared = extract_import_features(config, repository, rows)
     summary = IngestionService(config, repository, features_by_sha=prepared).import_rows(rows, progress=progress)
     if not summary.failed:
-        repository.update_image_attributions([(checksum, row["relative_path"], row["source_url"], row["license_note"]) for checksum, row in existing.items()])
-        if config.bundle_name in PROFILE_SETTINGS:
-            repository.retire_other_mask_versions([(row["group_id"], checksum) for checksum, row in existing.items()])
-    if reviewed and not summary.failed:
-        for checksum, row in existing.items():
-            repository.set_image_quality(checksum, row["quality_status"], row["review_note"])
-    elif not summary.failed:
-        # A rerun must keep previous explicit mask decisions, not silently reset them.
-        decisions = {row["original_path"]: row for row in repository.audit_image_records()}
+        decisions = {row['cutout_path']: row for row in repository.audit_image_records()}
+        changes = []
         for row in rows:
-            stored = decisions.get(row["relative_path"])
-            if stored:
-                row["quality_status"] = stored["quality_status"]
-                row["review_note"] = stored["review_note"] or ""
+            stored = decisions.get(row['relative_path'])
+            if stored is None:
+                continue
+            if reviewed and stored['status'] != row['quality_status']:
+                changes.append((stored['image_id'], stored['status'], row['quality_status']))
+            elif not reviewed:
+                row['quality_status'] = 'rejected' if stored['status'] == 'removed' else stored['status']
+        if changes:
+            repository.set_statuses(changes)
     if not summary.failed:
         # A limited run must not discard other previously imported images. Khoá theo
         # (group_id, relative_path) vì một group có thể chứa nhiều ảnh hợp lệ.
@@ -135,5 +126,3 @@ def run_import(config, source_manifest, cutouts_dir, manifest, *, allow_partial=
     if summary.failed or loaded.rejected or stats["integrity"] != "ok" or stats["foreign_key_errors"]:
         raise ValueError(f"Import verification failed; details: {report}")
     return result
-
-

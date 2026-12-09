@@ -33,7 +33,7 @@ def test_model_publishes_complete_png_without_replacing_existing_files(tmp_path,
 
 def test_gallery_calibration_does_not_read_incomplete_query_masks(app_config):
     service, rows = dataset(app_config)
-    service.cutout_path(rows[-1]).write_bytes(b"incomplete PNG being written")
+    service.cutout_path({'source_path': rows[-1]['relative_path'], 'cutout_path': None}).write_bytes(b"incomplete PNG being written")
     _, selected, missing = build_manifest(service.config, service.config.source_manifest_path,
                                           service.cutouts, source_splits={"gallery"})
     assert len(selected) == 5 and not missing
@@ -42,36 +42,30 @@ def test_gallery_calibration_does_not_read_incomplete_query_masks(app_config):
         build_manifest(service.config, service.config.source_manifest_path, service.cutouts)
 
 
-def test_codebook_and_calibration_keep_per_image_quality_and_ignore_test_masks(app_config, monkeypatch):
-    import csv
-    import backend.learning.calibration_preparation as calibration
-    import backend.services.dataset_preparation as preparation
-    from scripts.prepare_dataset import prepare_codebook_only
+def test_model_pack_preparation_uses_sqlite_review_state(app_config, monkeypatch):
+    from threading import Event
 
     service, rows = dataset(app_config)
-    service.cutout_path(rows[-1]).unlink()
-    rows[-1]['split'] = 'test'
-    rows[4]['group_id'] = rows[3]['group_id']
-    rows[4]['quality_status'] = 'rejected'
-    with app_config.source_manifest_path.open('w', encoding='utf-8', newline='') as stream:
-        writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
-        writer.writeheader()
-        writer.writerows(rows)
-    selected = []
-    def codebook(config, specs, gallery, workers):
-        selected.extend(gallery)
-        return {'n_images_sampled': len(gallery), 'n_descriptors': 40, 'settings': {'clusters': 32}}
-    monkeypatch.setattr(calibration, 'prepare_codebook', codebook)
-    assert prepare_codebook_only(app_config)['gallery_rows'] == 4
-    assert all(row['quality_status'] == 'approved' and row['split'] == 'gallery' for row in selected)
-    def fit(config, masks, workers):
-        assert workers == 4
-        return masks
-    monkeypatch.setattr(preparation, 'prepare_calibration', fit)
-    masks = preparation.prepare_manifest_calibration(app_config)
-    assert len(masks) == 5
-    assert masks[3]['quality_status'] == 'approved'
-    assert masks[4]['quality_status'] == 'rejected'
+    repository = service.repository
+    repository.create_schema()
+    registered = service.sources()
+    repository.set_statuses([(registered[4]['image_id'], 'pending', 'rejected')])
+    app_config.source_manifest_path.unlink()
+
+    class TrainingChecked(Exception):
+        pass
+
+    def check_training(config, candidates, progress):
+        assert config == app_config
+        assert {candidate['source_path'] for candidate in candidates} == {
+            row['relative_path'] for index, row in enumerate(rows) if index != 4
+        }
+        assert all(candidate['status'] == 'pending' for candidate in candidates)
+        raise TrainingChecked
+
+    monkeypatch.setattr('backend.services.processing_service.prepare_model', check_training)
+    with pytest.raises(TrainingChecked):
+        service.run('extract_features', None, lambda **event: None, Event(), 'fixture')
 
 
 def test_fatal_provider_failure_stops_without_counting_pending_images_as_success(tmp_path, monkeypatch):

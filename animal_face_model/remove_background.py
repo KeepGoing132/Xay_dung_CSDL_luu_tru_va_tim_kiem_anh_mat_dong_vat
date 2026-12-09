@@ -111,6 +111,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, required=True, help="Image or directory (recursive)")
     parser.add_argument("--output", type=Path, default=ROOT / "data" / "background_removed")
+    parser.add_argument("--no-report", action="store_true", help="Skip writing a standalone JSON report")
     parser.add_argument("--report-dir", type=Path, help="Write processing reports separately from output images")
     parser.add_argument("--limit", type=int, help="Process only the first N images")
     parser.add_argument("--threads", type=int, default=2)
@@ -205,6 +206,8 @@ def main() -> int:
         "pending": len(jobs) - len(records) - len(errors), "fatal_provider_error": fatal_error,
         "images": records, "errors": errors,
     }
+    if args.no_report:
+        return 1 if errors else 0
     report_root = args.report_dir or output_root
     report_root.mkdir(parents=True, exist_ok=True)
     report_path = report_root / ("processing-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f") + ".json")

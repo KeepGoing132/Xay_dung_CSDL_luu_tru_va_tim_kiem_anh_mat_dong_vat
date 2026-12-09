@@ -1,10 +1,8 @@
-"""Single-file storage, lossless migration, rollback, constraints and restore."""
-from contextlib import contextmanager, closing
+"""Check the three-table store and transactional migration of real legacy data types."""
+from contextlib import closing
 from dataclasses import replace
-from hashlib import sha256
-import sqlite3
 import json
-from zipfile import ZipFile
+import sqlite3
 
 import numpy as np
 from PIL import Image
@@ -12,227 +10,125 @@ import pytest
 
 from backend.common.config import feature_specs_for
 from backend.common.errors import AppError
-from backend.storage.feature_storage import FEATURE_TYPES, LEGACY_FEATURE_TABLES, TABLES, initialize
-from backend.common.models import BundleConfig, CropBox, FeatureBundle, ImageMetadata
+from backend.common.models import BundleConfig, FeatureBundle, FeatureConfig
+from backend.storage.feature_storage import TABLES, initialize
 from backend.storage.repository import Repository
 
 
-@contextmanager
-def sqlite_db(path):
-    with closing(sqlite3.connect(path)) as connection:
-        with connection:
-            yield connection
+def fixture_bundle(config):
+    specs = feature_specs_for(config.bundle_name)
+    return BundleConfig.from_configs(config.bundle_name, {
+        key: FeatureConfig(index, spec['name'], spec['feature_type'], spec['dimension'],
+                           spec['parameters'], config.preprocess_version)
+        for index, (key, spec) in enumerate(specs.items(), 1)
+    })
 
 
-def store(config):
-    repo = Repository(config)
+def rows_for(bundle):
+    return FeatureBundle.from_vectors({key: np.eye(1, spec.dimension)[0] for key, spec in bundle.configs.items()},
+        config_ids=bundle.config_ids, preprocess_version=bundle.preprocess_version, config_signature=bundle.signature)
+
+
+def test_image_vector_transaction_and_backup(app_config, tmp_path):
+    repo = Repository(app_config)
     repo.create_schema()
-    bundle = BundleConfig.from_configs(config.bundle_name,
-        {key:repo.register_feature_config(spec) for key,spec in feature_specs_for(config.bundle_name).items()})
-    path = config.data_root / 'processed.png'
-    image = Image.new('RGB', (512,512), (11,22,33))
-    image.save(path)
-    checksum = sha256(image.tobytes()).hexdigest()
-    metadata = ImageMetadata(species_name='cat', original_path='processed.png', processed_path='processed.png',
-        original_sha256=sha256(path.read_bytes()).hexdigest(), processed_sha256=checksum,
-        source_url=None, license_note=None, split='gallery', group_id='one', crop=CropBox(0,0,512),
-        preprocess_version=bundle.preprocess_version, quality_status='approved', active=True)
-    vectors = {key:np.eye(1,spec.dimension)[0] for key,spec in bundle.configs.items()}
-    features = FeatureBundle.from_vectors(vectors, config_ids=bundle.config_ids,
-        preprocess_version=bundle.preprocess_version)
-    return repo,bundle,metadata,features
-
-
-
-def combined_store(config):
-    """Build the previous ten-table schema to exercise lossless conversion."""
-    repo,bundle,metadata,features = store(config)
-    repo.insert_image_with_features(metadata,features,bundle)
-    before = repo.audit_feature_records()
-    fingerprint = repo.gallery_fingerprint(bundle)
-    with sqlite_db(config.db_path) as db:
-        for name, in db.execute("SELECT name FROM sqlite_master WHERE type='trigger'").fetchall():
-            db.execute(f'DROP TRIGGER "{name}"')
-        db.execute('CREATE TABLE database_metadata(singleton INTEGER PRIMARY KEY,profile TEXT,version INTEGER)')
-        db.execute('INSERT INTO database_metadata VALUES(1,?,2)',(config.bundle_name,))
-        db.execute('CREATE TABLE gallery_state(singleton INTEGER PRIMARY KEY,revision INTEGER)')
-        db.execute('INSERT INTO gallery_state VALUES(1,?)',(fingerprint[0],))
-        db.execute('CREATE TABLE feature_revisions(feature_type TEXT PRIMARY KEY,revision INTEGER)')
-        db.executemany('INSERT INTO feature_revisions VALUES(?,7)',[(kind,) for kind in FEATURE_TYPES.values()])
-        db.execute('CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,applied_at TEXT)')
-        db.execute("INSERT INTO schema_migrations VALUES(2,'old')")
-        db.execute('DROP TABLE application_state')
-    return repo,bundle,before,fingerprint
-
-
-def split_store(config):
-    """Recreate the four-table layout used immediately before consolidation."""
-    repo,bundle,metadata,features = store(config)
-    repo.insert_image_with_features(metadata,features,bundle)
-    before = repo.audit_feature_records()
-    fingerprint = repo.gallery_fingerprint(bundle)
-    with sqlite_db(config.db_path) as db:
-        for name, in db.execute("SELECT name FROM sqlite_master WHERE type='trigger'").fetchall():
-            db.execute(f'DROP TRIGGER "{name}"')
-        for key,table in LEGACY_FEATURE_TABLES.items():
-            db.execute(f'''CREATE TABLE {table} (
-                image_id INTEGER NOT NULL REFERENCES images(image_id),
-                config_id INTEGER NOT NULL REFERENCES feature_configurations(config_id),
-                vector_json TEXT NOT NULL,vector_norm REAL NOT NULL,warning TEXT,
-                created_at TEXT NOT NULL,PRIMARY KEY(image_id,config_id))''')
-            db.execute(f'INSERT INTO {table} SELECT * FROM image_feature_vectors WHERE config_id=?',
-                       (bundle.config_ids[key],))
-        db.execute('DROP TABLE image_feature_vectors')
-    return repo,bundle,before,fingerprint
-
-
-def test_four_descriptors_share_one_table_and_one_file(app_config):
-    repo,bundle,metadata,features = store(app_config)
-    image_id = repo.insert_image_with_features(metadata,features,bundle)
-    assert list(app_config.data_root.rglob('*.db')) == [app_config.db_path]
-    assert len(repo.database_paths) == 1
-    assert repo.database_size == app_config.db_path.stat().st_size
-    with sqlite_db(app_config.db_path) as db:
-        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        assert tables == TABLES and len(tables) == 7
-        assert db.execute('PRAGMA table_info(application_state)').fetchall()[1][1] == 'profile_name'
-        assert db.execute('SELECT image_id,config_id FROM image_feature_vectors ORDER BY config_id').fetchall() == [
-            (image_id,config_id) for config_id in sorted(bundle.config_ids.values())]
-    assert repo.dataset_integrity()['vector_count'] == 4
-    assert not repo.dataset_integrity()['foreign_key_errors']
-    revision = repo.gallery_fingerprint(bundle)[0]
-    repo.create_schema();repo.create_schema()
-    assert repo.gallery_fingerprint(bundle)[0] == revision
-
-
-def test_failure_in_last_descriptor_rolls_back_image_and_every_vector(app_config):
-    repo,bundle,metadata,features = store(app_config)
-    with repo.connect() as db:
-        db.execute(f'''CREATE TRIGGER force_failure BEFORE INSERT ON image_feature_vectors
-            WHEN NEW.config_id={bundle.config_ids['gabor']}
-            BEGIN SELECT RAISE(ABORT,'simulated disk write failure'); END''')
-    with pytest.raises(AppError, match='CSDL'):
-        repo.insert_image_with_features(metadata,features,bundle)
-    assert repo.dataset_integrity()['image_count'] == 0
-    assert repo.dataset_integrity()['vector_count'] == 0
-
-
-def test_backup_restores_all_vectors_and_constraints(app_config,tmp_path):
-    repo,bundle,metadata,features = store(app_config)
-    repo.insert_image_with_features(metadata,features,bundle)
-    target = tmp_path / 'backup' / app_config.db_path.name
-    repo.backup_to(target)
-    assert list(target.parent.iterdir()) == [target]
-    restored = Repository(replace(app_config,db_path=target))
-    assert restored.audit_feature_records() == repo.audit_feature_records()
-    with restored.connect() as db:
-        for sql in ('DELETE FROM images','DELETE FROM feature_configurations',
-                    'UPDATE images SET image_id=2','UPDATE feature_configurations SET dimension=1'):
-            with pytest.raises(sqlite3.IntegrityError):
-                db.execute(sql)
-            db.rollback()
-        with pytest.raises(sqlite3.IntegrityError):
-            db.execute("INSERT INTO image_feature_vectors VALUES(999,?,'[]',0,NULL,CURRENT_TIMESTAMP)",(bundle.config_ids['hog'],))
-    with pytest.raises(FileExistsError):
-        repo.backup_to(target)
-
-
-def test_raw_writes_preserve_unique_configuration_and_json_arrays(app_config):
-    repo,bundle,metadata,features = store(app_config)
-    repo.insert_image_with_features(metadata,features,bundle)
-    with repo.connect() as db:
-        for value in ('not json', '{}', 'null'):
-            with pytest.raises(sqlite3.IntegrityError):
-                db.execute('UPDATE image_feature_vectors SET vector_json=?',(value,))
-            db.rollback()
-        with pytest.raises(sqlite3.IntegrityError):
-            db.execute('INSERT INTO image_feature_vectors SELECT * FROM image_feature_vectors LIMIT 1')
-
-
-@pytest.mark.parametrize('key',list(FEATURE_TYPES))
-def test_every_descriptor_update_and_delete_invalidates_gallery_cache(app_config,key):
-    repo,bundle,metadata,features = store(app_config)
-    repo.insert_image_with_features(metadata,features,bundle)
-    before = repo.gallery_fingerprint(bundle)
-    with sqlite_db(app_config.db_path) as db:
-        db.execute("UPDATE image_feature_vectors SET vector_json='[0]' WHERE config_id=?",(bundle.config_ids[key],))
-    after = repo.gallery_fingerprint(bundle)
-    assert after != before and after[0] > before[0]
-    with sqlite_db(app_config.db_path) as db:
-        db.execute('DELETE FROM image_feature_vectors WHERE config_id=?',(bundle.config_ids[key],))
-    assert repo.gallery_fingerprint(bundle)[0] > after[0]
-
-
-@pytest.mark.parametrize('prepare',[combined_store,split_store])
-def test_conversion_preserves_every_value_and_verified_backup(app_config,prepare):
-    repo,bundle,before,fingerprint = prepare(app_config)
-    original = sha256(app_config.db_path.read_bytes()).hexdigest()
-    archive = initialize(app_config)
-    with ZipFile(archive) as backup:
-        assert backup.testzip() is None
-        assert sha256(backup.read(app_config.db_path.name)).hexdigest() == original
-    assert repo.audit_feature_records() == before
-    assert repo.gallery_fingerprint(bundle) == fingerprint
-    assert initialize(app_config) is None
-    assert len(repo.load_candidates(bundle).candidates) == 1
-    with sqlite_db(app_config.db_path) as db:
+    bundle = fixture_bundle(app_config)
+    with repo.connect() as db, db:
+        db.execute("""CREATE TRIGGER reject_gabor BEFORE INSERT ON features
+                       WHEN NEW.feature_type='GABOR' BEGIN SELECT RAISE(ABORT,'simulated write error'); END""")
+    with pytest.raises(sqlite3.IntegrityError, match='simulated write error'):
+        repo.insert_with_vectors('source.png', 'mask.png', 'cat', 'dataset', 'approved', rows_for(bundle), bundle)
+    assert repo.dataset_integrity()['image_count'] == repo.dataset_integrity()['vector_count'] == 0
+    with repo.connect() as db, db:
+        db.execute('DROP TRIGGER reject_gabor')
+    image_id = repo.insert_with_vectors('source.png', 'mask.png', 'cat', 'dataset', 'approved', rows_for(bundle), bundle)
+    backup = tmp_path / 'saved.db'
+    repo.backup_to(backup)
+    with Repository(replace(app_config, db_path=backup)).connect() as db:
         assert {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")} == TABLES
-        assert db.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
-        assert not db.execute('PRAGMA foreign_key_check').fetchall()
+        assert len(db.execute('SELECT * FROM features WHERE image_id=?', (image_id,)).fetchall()) == 4
+        with pytest.raises(sqlite3.IntegrityError):
+            db.execute("UPDATE features SET vector_data='[0]'")
+        with pytest.raises(sqlite3.IntegrityError):
+            db.execute("INSERT INTO features VALUES (999, 'HOG', zeroblob(40))")
+    with pytest.raises(FileExistsError):
+        repo.backup_to(backup)
 
 
-@pytest.mark.parametrize('prepare',[combined_store,split_store])
-@pytest.mark.parametrize('stale',[False,True])
-def test_conversion_preserves_valid_weights_and_does_not_revive_stale_weights(app_config,stale,prepare):
-    repo,bundle,before,fingerprint = prepare(app_config)
-    app_config.source_manifest_path.write_text('frozen manifest',encoding='utf-8')
-    signature = {'bundle_name':bundle.name,'config_ids':bundle.config_ids,
-                 'manifest_sha256':sha256(app_config.source_manifest_path.read_bytes()).hexdigest(),
-                 'gallery_fingerprint_sha256':sha256(repr((*fingerprint,tuple((key,7) for key in FEATURE_TYPES)) if prepare is combined_store else fingerprint).encode()).hexdigest()}
-    if stale:
-        signature['gallery_fingerprint_sha256'] = 'stale'
-    selected = {'signature':signature,'weights':{'hog':.25,'spatial_hsv':.25,'rootsift_vlad':.25,'gabor':.25},'selected_from':'ALL4_EQUAL'}
-    path = app_config.selected_weights_path
-    path.parent.mkdir(parents=True,exist_ok=True)
-    path.write_text(json.dumps(selected),encoding='utf-8')
-    original = path.read_bytes()
-    archive = initialize(app_config)
-    with ZipFile(archive) as backup:
-        assert backup.read(path.relative_to(app_config.db_path.parent).as_posix()) == original
-    after = json.loads(path.read_text(encoding='utf-8'))
-    assert after['weights'] == selected['weights'] and after['selected_from'] == selected['selected_from']
-    if stale:
-        assert path.read_bytes() == original
-    else:
-        assert after['signature']['gallery_fingerprint_sha256'] == sha256(repr(repo.gallery_fingerprint(bundle)).encode()).hexdigest()
+def legacy_store(config, bundle, *, bad_history=False):
+    source = config.source_root / 'cat/one.png'
+    source.parent.mkdir(parents=True)
+    Image.new('RGB', (512, 512), 'red').save(source)
+    Image.new('RGB', (512, 512), 'blue').save(source.with_name('unprocessed.png'))
+    mask = 'background_removed/foreground4-v1/cat/one.png.png'
+    path = config.resolve_data_path(mask)
+    path.parent.mkdir(parents=True)
+    cutout = Image.open(source).convert('RGBA')
+    cutout.putpixel((0, 0), (255, 0, 0, 0))
+    cutout.save(path)
+    with closing(sqlite3.connect(config.db_path)) as db, db:
+        db.executescript("""
+            CREATE TABLE application_state(id INTEGER PRIMARY KEY, profile_name TEXT);
+            CREATE TABLE species(species_id INTEGER PRIMARY KEY, name TEXT);
+            CREATE TABLE images(image_id INTEGER PRIMARY KEY,species_id INTEGER,original_path TEXT,
+                group_id TEXT, review_note TEXT, quality_status TEXT, active INTEGER, split TEXT);
+            CREATE TABLE feature_configurations(config_id INTEGER PRIMARY KEY,name TEXT,feature_type TEXT,
+                dimension INTEGER,parameters_json TEXT,preprocess_version TEXT);
+            CREATE TABLE image_feature_vectors(image_id INTEGER,config_id INTEGER,vector_json TEXT);
+            CREATE TABLE search_queries(query_id INTEGER PRIMARY KEY,created_at TEXT,duration_ms REAL);
+            CREATE TABLE search_results(query_id INTEGER,rank INTEGER,image_id INTEGER,total_score REAL);
+            INSERT INTO species VALUES (1,'cat');
+        """)
+        db.execute('INSERT INTO application_state VALUES (1,?)', (config.bundle_name,))
+        db.execute("INSERT INTO images VALUES (11,1,?,'cat:one',NULL,'approved',1,'gallery')", (mask,))
+        for spec in bundle.configs.values():
+            db.execute('INSERT INTO feature_configurations VALUES (?,?,?,?,?,?)',
+                       (spec.config_id, spec.name, spec.feature_type, spec.dimension,
+                        json.dumps(spec.parameters), spec.preprocess_version))
+            vector = np.eye(1, spec.dimension)[0]
+            db.execute('INSERT INTO image_feature_vectors VALUES (11,?,?)', (spec.config_id,json.dumps(vector.tolist())))
+        if bad_history:
+            db.execute("INSERT INTO search_queries VALUES (1,'2026-01-02 00:00:00',23.5)")
 
 
-def test_conversion_failure_rolls_back_schema_and_keeps_source_vectors(app_config):
-    repo,bundle,before,fingerprint = split_store(app_config)
-    # Failure after schema creation must restore all four source tables.
-    schema = app_config.schema_path.read_text(encoding='utf-8')
-    app_config.schema_path.write_text(schema+'''
-CREATE TRIGGER fail_copy BEFORE INSERT ON image_feature_vectors
-        BEGIN SELECT RAISE(ABORT,'simulated copy failure'); END;
-''',encoding='utf-8')
-    with pytest.raises(sqlite3.IntegrityError,match='simulated copy failure'):
-        initialize(app_config)
-    with sqlite_db(app_config.db_path) as db:
-        assert sum(db.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0] for table in LEGACY_FEATURE_TABLES.values()) == 4
-        assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='image_feature_vectors'").fetchone()
-    app_config.schema_path.write_text(schema,encoding='utf-8')
-    initialize(app_config)
-    assert repo.audit_feature_records() == before
+def test_conversion_keeps_vectors_and_unprocessed_sources(app_config):
+    bundle = fixture_bundle(app_config)
+    legacy_store(app_config, bundle)
+    backup = initialize(app_config, lambda: bundle)
+    assert backup.is_file() and initialize(app_config, lambda: bundle) is None
+    repo = Repository(app_config)
+    assert len(repo.source_records()) == 2
+    assert next(row for row in repo.source_records() if row['cutout_path'] is None)['status'] == 'pending'
+    candidate, = repo.load_candidates(bundle).candidates
+    assert candidate.image_id == 11
+    for key, raw in rows_for(bundle).vectors.items():
+        np.testing.assert_array_equal(candidate.features.vectors[key], raw)
+    assert repo.dataset_integrity()['foreign_key_errors'] == []
+    with closing(sqlite3.connect(backup)) as old:
+        assert old.execute('SELECT COUNT(*) FROM image_feature_vectors').fetchone()[0] == 4
 
 
-def test_missing_table_and_wrong_profile_are_not_silently_recreated(app_config):
-    repo,bundle,metadata,features = store(app_config)
-    with sqlite_db(app_config.db_path) as db:
-        db.execute("UPDATE application_state SET profile_name='wrong'")
-    with pytest.raises(AppError,match='profile'):
-        repo.create_schema()
-    with sqlite_db(app_config.db_path) as db:
-        db.execute('UPDATE application_state SET profile_name=?',(app_config.bundle_name,))
-        db.execute('DROP TABLE image_feature_vectors')
-    with pytest.raises(AppError,match='Thiếu bảng'):
-        repo.create_schema()
+def test_failed_conversion_leaves_original_tables_intact(app_config):
+    bundle = fixture_bundle(app_config)
+    legacy_store(app_config, bundle, bad_history=True)
+    with pytest.raises(ValueError, match='Incomplete history'):
+        initialize(app_config, lambda: bundle)
+    with closing(sqlite3.connect(app_config.db_path)) as db:
+        assert db.execute('SELECT COUNT(*) FROM image_feature_vectors').fetchone()[0] == 4
+        assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='features'").fetchone()
+
+
+def test_model_identity_and_soft_delete_invalidate_gallery(app_config, monkeypatch):
+    repo = Repository(app_config)
+    repo.create_schema()
+    original = fixture_bundle(app_config)
+    image_id = repo.insert_with_vectors('source.png', 'mask.png', 'cat', 'dataset', 'approved',
+                                        rows_for(original), original)
+    before = repo.gallery_fingerprint(original)
+    repo.set_statuses([(image_id, 'approved', 'removed')])
+    assert repo.gallery_fingerprint(original)[0] != before[0]
+    alternative = replace(original, configs={**original.configs,
+                          'hog': replace(original.hog, name='different PCA')})
+    monkeypatch.setattr('backend.storage.repository.load_bundle', lambda config: alternative)
+    with pytest.raises(AppError, match='PCA'):
+        repo.ensure_bundle()

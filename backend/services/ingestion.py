@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import csv
 from concurrent.futures import ProcessPoolExecutor
-import json
 from hashlib import sha256
 from pathlib import Path
 from typing import Callable
@@ -10,8 +9,8 @@ from typing import Callable
 from ..common.config import AppConfig
 from ..common.errors import AppError, invalid
 from ..core.features import extract_features
-from ..common.models import CropBox, ImageMetadata, ImportErrorRecord, ImportSummary
-from ..core.preprocessing import encode_processed_png, preprocess_image
+from ..common.models import CropBox, ImportErrorRecord, ImportSummary
+from ..core.preprocessing import preprocess_image
 from ..storage.repository import Repository
 
 
@@ -63,81 +62,43 @@ class IngestionService:
     # Nhập từng dòng: kiểm tra, tiền xử lý, trích đặc trưng, lưu; trả tổng kết.
     def import_rows(self, rows: list[dict], progress: Callable | None = None) -> ImportSummary:
         bundle = self.repository.ensure_bundle()
-        errors: list[ImportErrorRecord] = []
+        errors = []
         created = skipped = failed = 0
-
-        for row_number, row in enumerate(rows, start=2):
-            relative_path = row.get("relative_path", "").strip()
-            processed_path: Path | None = None
-            owns_processed = False
+        catalog = {row['cutout_path']: row for row in self.repository.source_records() if row['cutout_path']}
+        for index, row in enumerate(rows, 2):
+            cutout = row.get('relative_path', '').strip()
             try:
-                if row.get("split") not in {"gallery", "validation", "test"}:
-                    raise invalid("INVALID_MANIFEST", "split không hợp lệ", split=row.get("split"))
-                if row.get("quality_status") not in {"pending", "approved", "rejected"}:
-                    raise invalid(
-                        "INVALID_MANIFEST",
-                        "quality_status không hợp lệ",
-                        quality_status=row.get("quality_status"),
-                    )
-                original_path = self.config.resolve_data_path(relative_path)
-                if not original_path.is_file():
-                    raise invalid("MISSING_IMAGE_FILE", "Không tìm thấy ảnh gốc", path=relative_path)
-                image_bytes = original_path.read_bytes()
-                original_sha = sha256(image_bytes).hexdigest()
-                if self.repository.find_image_by_original_sha(original_sha) is not None:
+                status = row['quality_status']
+                if status not in {'pending', 'approved', 'rejected'}:
+                    raise invalid('INVALID_MANIFEST', 'Trạng thái ảnh không hợp lệ')
+                if row.get('split', 'gallery') != 'gallery':
                     skipped += 1
                     continue
-                processed = preprocess_image(
-                    image_bytes, self._crop_from_row(row), preprocess_version=self.config.preprocess_version
-                )
-                processed_relative = Path("processed") / self.config.bundle_name / row["split"] / row["species_name"].strip().casefold() / f"{original_path.stem}-{original_sha[:12]}.png"
-                processed_path = self.config.resolve_data_path(processed_relative.as_posix())
-                processed_path.parent.mkdir(parents=True, exist_ok=True)
-                encoded = encode_processed_png(processed)
-                if processed_path.exists():
-                    if processed_path.read_bytes() != encoded:
-                        raise invalid("PROCESSED_CONFLICT", "Ảnh xử lý đã tồn tại với nội dung khác", path=processed_relative.as_posix())
+                existing = catalog.get(cutout)
+                if existing and existing['feature_count'] == 4:
+                    skipped += 1
+                    continue
+                payload = self.config.resolve_data_path(cutout).read_bytes()
+                processed = preprocess_image(payload, self._crop_from_row(row),
+                                             preprocess_version=bundle.preprocess_version)
+                features = (extract_features(processed, bundle) if self.features_by_sha is None
+                            else self.features_by_sha[sha256(payload).hexdigest()])
+                if existing is not None:
+                    self.repository.store_vectors(existing['image_id'], cutout, features, bundle, status=status)
                 else:
-                    processed_path.write_bytes(encoded)
-                    owns_processed = True
-                features = (self.features_by_sha[original_sha] if self.features_by_sha is not None
-                            else extract_features(processed, bundle))
-                if features.config_signature != bundle.signature:
-                    raise invalid("CONFIG_MISMATCH", "Đặc trưng không khớp toàn bộ cấu hình nhập")
-                metadata = ImageMetadata(
-                    species_name=row["species_name"].strip() or None,
-                    original_path=self.config.relative_to_data(original_path),
-                    processed_path=self.config.relative_to_data(processed_path),
-                    original_sha256=original_sha,
-                    processed_sha256=processed.pixel_sha256,
-                    source_url=row["source_url"].strip() or None,
-                    license_note=row["license_note"].strip() or None,
-                    split=row["split"],
-                    group_id=row["group_id"].strip() or original_sha,
-                    crop=processed.crop,
-                    preprocess_version=processed.preprocess_version,
-                    quality_status=row["quality_status"],
-                    active=row["quality_status"] != "rejected",
-                    review_note=row["review_note"].strip() or None,
-                )
-                self.repository.insert_image_with_features(metadata, features, bundle)
+                    source = row.get('source_relative_path') or row.get('data_relative_path')
+                    if not source:
+                        raise invalid('INVALID_MANIFEST', 'Thiếu đường dẫn ảnh nguồn', path=cutout)
+                    self.repository.insert_with_vectors(source, cutout, row['species_name'].strip() or None,
+                                                        'dataset', status, features, bundle)
                 created += 1
             except Exception as exc:
                 failed += 1
-                if owns_processed and processed_path is not None and processed_path.exists():
-                    processed_path.unlink()
-                code = exc.code if isinstance(exc, AppError) else "IMPORT_ERROR"
-                errors.append(
-                    ImportErrorRecord(
-                        row_number=row_number,
-                        relative_path=relative_path,
-                        code=code,
-                        message=str(exc) + ("; " + json.dumps(exc.details, ensure_ascii=False) if isinstance(exc, AppError) and exc.details else ""),
-                    )
-                )
+                code = exc.code if isinstance(exc, AppError) else 'IMPORT_ERROR'
+                errors.append(ImportErrorRecord(index, cutout, code, str(exc)))
             finally:
                 if progress:
-                    progress(row_number - 1, len(rows), relative_path, created, skipped, failed)
+                    progress(index - 1, len(rows), cutout, created, skipped, failed)
         return ImportSummary(
             total=len(rows),
             created=created,
@@ -162,8 +123,8 @@ def _extract_import_row(job):
 def extract_import_features(config, repository, rows, workers=4):
     """Parallel numeric extraction; ordered writes still use normal ingestion validation."""
     bundle = repository.ensure_bundle()
-    pending = [row for row in rows if repository.find_image_by_original_sha(
-        sha256(config.resolve_data_path(row["relative_path"]).read_bytes()).hexdigest()) is None]
+    complete = {row['cutout_path'] for row in repository.source_records() if row['feature_count'] == 4}
+    pending = [row for row in rows if row['relative_path'] not in complete]
     if not pending:
         return {}
     result = {}

@@ -86,7 +86,8 @@ def test_missing_frozen_model_requires_restore(gallery, dependency):
     if dependency == 'database':
         repo = Repository(config)
         repo.create_schema()
-        repo.register_feature_config(specs['hog'])
+        with repo.connect() as connection:
+            connection.execute('PRAGMA application_id=1')
     else:
         path = calibration_path(config) if dependency == 'calibration' else config.resolve_data_path(specs['hog']['parameters']['pca']['artifact']).with_suffix('.npz')
         path.parent.mkdir(parents=True, exist_ok=True)

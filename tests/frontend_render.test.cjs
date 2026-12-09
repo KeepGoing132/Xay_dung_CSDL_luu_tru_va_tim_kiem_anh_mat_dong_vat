@@ -49,7 +49,7 @@ assert.equal(node('#feature-spatial-prior').src, 'prior-map');
 assert.equal(node('#hog-caption').textContent, 'HOG hai mức; PCA còn 512 chiều');
 sandbox.renderStats({total_images: 6, approved_gallery: 5, valid_candidates: 4, validation: 1, test: 0, split_totals: {gallery: 5, validation: 1, test: 0}, dataset_splits: {gallery: 5, validation: 1, test: 2},
   searches: 0, acceptance_ready: false, by_species: [], configs: [],
-  rejected_candidates: [{image_id: 3, processed_path: '<broken.png>', reason: 'INVALID_IMAGE'}]});
+  rejected_candidates: [{image_id: 3, cutout_path: '<broken.png>', reason: 'INVALID_IMAGE'}]});
 assert.match(node('#stats-grid').innerHTML, /Gallery hợp lệ/);
 assert.match(node('#gallery-issues').innerHTML, /Ảnh #3/);
 assert.match(node('#gallery-issues').innerHTML, /&lt;broken.png&gt;/);

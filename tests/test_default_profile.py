@@ -8,30 +8,24 @@ import sys
 import pytest
 
 
-@pytest.mark.parametrize('splits,expected', [
-    (['gallery', 'validation'], 'validation'),
-    (['gallery', 'test'], 'test'),
-    (['gallery', 'test', 'validation'], 'validation'),
-    (['gallery'], None),
-])
-def test_demo_default_query_uses_held_out_images(tmp_path, splits, expected):
-    import csv
-    from dataclasses import replace
-    from backend.common.config import AppConfig
+@pytest.mark.parametrize('with_pending', [False, True])
+def test_demo_default_query_uses_registered_pending_image(app_config, with_pending):
+    from backend.storage.repository import Repository
     from scripts.demo_search import default_query
 
-    config = replace(AppConfig.default(), data_root=tmp_path)
-    manifest = config.source_manifest_path
-    manifest.parent.mkdir(parents=True, exist_ok=True)
-    with manifest.open('w', encoding='utf-8', newline='') as stream:
-        writer = csv.DictWriter(stream, fieldnames=['relative_path', 'split'])
-        writer.writeheader()
-        writer.writerows({'relative_path': f'{split}.png', 'split': split} for split in splits)
-    if expected is None:
-        with pytest.raises(ValueError, match='--query'):
-            default_query(config)
+    repository = Repository(app_config)
+    repository.create_schema()
+    with repository.connect() as db, db:
+        db.execute("INSERT INTO images(source_path,cutout_path,source_kind,status) "
+                   "VALUES ('approved.png','approved-mask.png','dataset','approved')")
+        if with_pending:
+            db.execute("INSERT INTO images(source_path,source_kind) VALUES ('pending.png','dataset')")
+            (app_config.data_root / 'pending.png').write_bytes(b'source')
+    if with_pending:
+        assert default_query(app_config) == app_config.data_root / 'pending.png'
     else:
-        assert default_query(config) == tmp_path / f'{expected}.png'
+        with pytest.raises(ValueError, match='--query'):
+            default_query(app_config)
 
 
 @pytest.mark.parametrize('override,profile,hog,total,database', [

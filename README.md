@@ -58,49 +58,30 @@ data/                      Dữ liệu runtime (không đưa vào git)
 
 ## Cơ sở dữ liệu
 
-Ứng dụng sử dụng một file **`data/foreground4_hogpca512.db`**, chứa:
+Ứng dụng dùng một tệp SQLite theo profile, mặc định là `data/foreground4_hogpca512.db`.
 
 | Bảng | Dữ liệu |
 |---|---|
-| `species` | Danh sách loài |
-| `images` | Ảnh gallery, trạng thái duyệt và thông tin nguồn |
-| `feature_configurations` | Cấu hình bốn nhóm đặc trưng và tham số đã đóng băng |
-| `image_feature_vectors` | Bốn loại vector HOG-PCA, HSV, RootSIFT–VLAD và Gabor |
-| `search_queries` | Lịch sử các lần tìm kiếm |
-| `search_results` | Top 5 ảnh và điểm của từng lần tìm |
-| `application_state` | Một dòng: `id=1`, `profile_name`, `gallery_revision` |
+| `images` | Tên loài, đường dẫn ảnh nguồn và PNG trong suốt, trạng thái và loại nguồn |
+| `features` | Mỗi ảnh có bốn dòng khóa ghép (image_id, feature_type). Vector lưu dưới dạng BLOB float64 little-endian |
+| `search_history` | Mỗi lần tìm kiếm một dòng, gồm thời điểm, thời gian và năm cặp ID ảnh–điểm tổng |
 
-Bản demo có đúng **7 bảng**, dùng schema cố định tại `database/schema.sql`.
-Tên bảng và cột dùng `snake_case`; index có dạng `idx_<bảng>_<cột>`, trigger có dạng
-`trg_<bảng>_<thời điểm>_<thao tác>_<mục đích>`.
+Hệ thống tạo ảnh nền trắng từ PNG trong suốt khi cần hiển thị hoặc trích đặc trưng.
+Các ảnh nằm trên ổ đĩa. Tệp `data/calibration/<profile>/model.npz` chứa PCA, codebook VLAD
+và thang hiệu chỉnh. Danh mục và các thao tác trên giao diện đọc từ SQLite, không cần
+manifest CSV hoặc tệp JSON vận hành. JSON vẫn được dùng cho yêu cầu và phản hồi HTTP.
 
-Mỗi ảnh có bốn dòng trong `image_feature_vectors`, liên kết bằng `image_id` và `config_id`.
-`config_id` tham chiếu `feature_configurations` để xác định loại, số chiều và tham số.
-Cột `vector_json` có kiểu `TEXT`, chứa mảng JSON (512, 512, 4.096 hoặc 96 số).
-Giá trị JSON, chuẩn vector, cảnh báo và thời gian tạo được giữ nguyên.
-SQLite kiểm tra khóa ngoại, khóa ghép `(image_id, config_id)` và mảng JSON hợp lệ.
-Ảnh và bốn vector được ghi trong cùng một giao dịch. `Repository.backup_to` sao lưu
-trọn bộ dữ liệu thành một file.
-
-Bộ đếm `application_state.gallery_revision` tăng khi ảnh, loài, cấu hình hoặc vector
-thay đổi, để cache gallery được nạp lại khi cần. Đọc gallery không trích lại đặc trưng.
-Thuật toán và các trọng số đã học không thay đổi.
-
-`scripts/init_db.py` tạo schema cho database mới hoặc gộp bốn bảng
-đặc trưng trước đây vào `image_feature_vectors`. Trước khi chuyển, database và file trọng số validation
-được nén vào `../BTL_external/database-backups/` (hoặc `CBIR_EXTERNAL_ROOT`). Toàn bộ giá trị và số dòng được đối chiếu trước khi bỏ bảng cũ;
-ảnh, cấu hình, lịch sử, bộ đếm gallery và chữ ký cache được giữ nguyên.
-Cấu trúc một dòng/một vector tham khảo mẫu `image_features` trong `001_init.sql`;
-bản SQL tham khảo được lưu ở `../BTL_external/unified-features-20261206/reference/001_init.sql`, schema chạy chính thức là `database/schema.sql`.
+`scripts/init_db.py` khởi tạo hoặc chuyển cấu trúc cũ trong một giao dịch. Bản sao
+trước chuyển đổi nằm trong `data/backups/`. Chuyển đổi giữ ID ảnh, toàn bộ vector,
+thứ hạng và điểm tổng của lịch sử. Sau khi đổi trạng thái hoặc vector, phiên bản kho
+trong SQLite thay đổi để lần tìm kế tiếp nạp lại ứng viên.
 
 ## Dữ liệu
 
-- `data/dataset512-left/images512/<loài>/`: 831 ảnh RGB 512×512 của 10 loài;
-  781 ảnh gallery, 50 ảnh validation dùng để chọn cấu hình.
-- Mask gallery: `data/background_removed/foreground4-v1`; mask validation:
-  `data/background_removed-test/foreground4-v1`.
-- Manifest: `data/manifests/foreground4_hogpca512_sources.csv` (nguồn),
-  `..._manifest.csv` (đã nhập), `..._additions.csv` (ảnh thêm từ giao diện).
+Kho ban đầu chứa 831 ảnh nguồn RGB 512 × 512 của 10 loài. Trong lần chuyển đổi,
+781 ảnh đã duyệt có đủ 3.124 vector. Những ảnh nguồn còn lại vẫn có trong danh mục
+để xử lý và duyệt sau. Ứng dụng dùng một kho chung và không lưu chia tập.
+CSV cũ thuộc hồ sơ dữ liệu hoặc thí nghiệm, được dùng khi cần nhập hoặc đối chiếu bản cũ.
 
 ## Pipeline chuẩn hóa ảnh trên giao diện
 
@@ -122,9 +103,8 @@ Mục **Quản lý gallery** cho phép:
   **Quét thư mục**; tên thư mục con là tên loài.
 - Duyệt mask ảnh mới, xóa mềm và khôi phục ảnh.
 
-Ảnh mới dùng lại PCA, codebook và trọng số đã đóng băng nên không học lại và không làm
-thay đổi manifest nguồn. Ảnh trùng điểm ảnh với ảnh đã có (kể cả ảnh validation) bị chặn.
-Sau khi thêm hoặc xóa ảnh, kết quả `evaluate.py` sẽ khác số liệu đã báo cáo.
+Ảnh mới dùng lại PCA, codebook và thang điểm đã đóng băng. Hệ thống phát hiện nội dung
+ảnh trùng lúc nhập và lưu ảnh mới ở trạng thái chờ duyệt.
 
 ## Chuẩn bị dữ liệu
 
@@ -138,26 +118,14 @@ SHA-256 `5600024376…`; bản gốc tải tại trang release v0.0.0 của remb
 .venv/Scripts/python.exe scripts/prepare_dataset.py
 ```
 
-Trên trang **Xử lý ảnh**, nút **Trích đặc trưng và lưu CSDL** (hoặc **Chạy cả hai bước**)
-tự chuẩn bị PCA theo số chiều của profile, codebook VLAD và thang khoảng cách nếu chưa có.
-PCA học trực tiếp từ HOG của các mask gallery, không cần tạo database baseline.
-PCA512 cần ít nhất 513 ảnh gallery đã tách nền và đủ hạng số; không dùng validation/test.
-Lần đầu có thể lâu hơn; giao diện hiển thị bước trích HOG, học PCA và chuẩn bị tham số.
-Tham số hợp lệ được nạp lại; thiếu/hỏng PCA của profile đã có dữ liệu phải khôi phục bản sao lưu,
-không tự học lại và làm lệch vector đã lưu. Nút dừng được kiểm tra giữa các ảnh và trước khi lưu PCA;
-phép phân rã ma trận đang chạy sẽ hoàn tất trước khi dừng.
+Trên trang **Xử lý ảnh**, dùng **Tách nền**, **Trích đặc trưng và lưu CSDL** hoặc
+**Chạy cả hai bước**. Khi chưa có mô hình, quy trình có thể học tham số từ ảnh nguồn
+có PNG hợp lệ. PCA512 cần ít nhất 513 ảnh và đủ hạng số. Với kho đã có vector, cần
+khôi phục đúng mô hình nếu mất model.npz. Tiến độ tác vụ được lưu trong bộ nhớ của
+máy chủ và đặt lại sau khi khởi động lại.
 
-CLI `scripts/prepare_hog_pca.py` vẫn phục vụ thí nghiệm so sánh các số chiều và chọn trên validation.
-Chỉ luồng thực nghiệm này cần chuẩn bị baseline tạm thời:
-
-```powershell
-$env:CBIR_PROFILE = 'foreground4-v1'
-.venv/Scripts/python.exe scripts/prepare_dataset.py
-Remove-Item Env:CBIR_PROFILE
-.venv/Scripts/python.exe scripts/prepare_hog_pca.py
-```
-
-Không ghi đè model/calibration đã đóng băng khi gallery gốc thay đổi; cần tạo profile mới.
+Các thí nghiệm validation/test trong báo cáo dùng bộ dữ liệu lưu trữ trước thay đổi
+này. Chúng không phải một bước của luồng demo hoặc điều kiện tìm kiếm.
 
 ## Đánh giá và kiểm tra
 

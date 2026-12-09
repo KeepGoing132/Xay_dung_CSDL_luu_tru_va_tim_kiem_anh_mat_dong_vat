@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import base64
-import csv
 import hashlib
 from contextlib import asynccontextmanager
 from functools import lru_cache
@@ -16,7 +15,7 @@ from skimage import exposure
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, JSONResponse, FileResponse
+from starlette.responses import HTMLResponse, JSONResponse, FileResponse, Response
 from starlette.routing import Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
@@ -30,7 +29,7 @@ from ..learning.calibration_preparation import descriptor_bundle
 from ..common.models import CropBox, SearchRequest, SearchResponse, Weights
 from ..storage.repository import Repository
 from ..services.search_service import SearchService
-from ..core.preprocessing import preprocess_image
+from ..core.preprocessing import preprocess_image, encode_processed_png
 from ..services.processing_service import DatasetProcessingService, ProcessingJobs
 from ..services.gallery_service import GalleryService, MAX_FILES_PER_REQUEST, MAX_IMAGE_BYTES
 from ..services.normalization_service import NormalizationService
@@ -93,21 +92,10 @@ def image_data_url(image: Image.Image | np.ndarray) -> str:
     return f"data:image/png;base64,{payload}"
 
 
-# Đọc ảnh theo đường dẫn trong thư mục dữ liệu, trả data URL PNG.
-def path_data_url(config: AppConfig, relative_path: str) -> str:
-    with Image.open(config.resolve_data_path(relative_path)) as image:
-        return image_data_url(image.convert("RGB"))
-
-
-# Chọn ảnh hiển thị: ưu tiên ảnh gốc, dự phòng ảnh đã xử lý khi lỗi/thiếu.
-def result_image(config: AppConfig, original_path: str | None, processed_path: str) -> str:
-    if not config.background_input and original_path is not None:
-        try:
-            if config.resolve_data_path(original_path).is_file():
-                return path_data_url(config, original_path)
-        except (OSError, ValueError, Image.DecompressionBombError):
-            pass  # The validated processed image remains the display fallback.
-    return path_data_url(config, processed_path)
+def result_image(config: AppConfig, cutout_path: str) -> str:
+    processed = preprocess_image(config.resolve_data_path(cutout_path).read_bytes(),
+                                 preprocess_version=config.preprocess_version)
+    return image_data_url(processed.rgb)
 
 
 # Chuyển kết quả tìm kiếm thành JSON: xếp hạng, điểm, preview HOG/VLAD, thời gian.
@@ -129,7 +117,6 @@ def serialize_search(response: SearchResponse, config: AppConfig, repository: Re
     first_config = bundle.configs[next(iter(bundle.configs))]
     prior = first_config.parameters.get("spatial_prior")
 
-    originals = repository.original_paths([item.image_id for item in response.items])
     items = []
     for item in response.items:
         contributions = item.scores.contributions(weights)
@@ -138,7 +125,7 @@ def serialize_search(response: SearchResponse, config: AppConfig, repository: Re
                 "rank": item.rank,
                 "image_id": item.image_id,
                 "species_name": item.species_name or "Chưa định danh",
-                "image": result_image(config, originals.get(item.image_id), item.processed_path),
+                "image": result_image(config, item.cutout_path),
                 "scores": {**item.scores.as_dict(), "total": item.scores.total},
                 "contributions": contributions,
                 "strongest": max(contributions, key=contributions.get).upper(),
@@ -174,22 +161,7 @@ def serialize_search(response: SearchResponse, config: AppConfig, repository: Re
     }
 
 
-def dataset_manifest_stats(config: AppConfig) -> tuple[dict[str, int], dict[str, int]]:
-    """Số ảnh theo split và theo loài đọc từ manifest nguồn (ảnh test không có trong CSDL)."""
-    splits: dict[str, int] = {}
-    gallery_species: dict[str, int] = {}
-    try:
-        with config.source_manifest_path.open(encoding="utf-8-sig", newline="") as stream:
-            for row in csv.DictReader(stream):
-                splits[row["split"]] = splits.get(row["split"], 0) + 1
-                if row["split"] == "gallery":
-                    gallery_species[row["species_name"]] = gallery_species.get(row["species_name"], 0) + 1
-    except OSError:
-        return {}, {}
-    return splits, gallery_species
-
-
-# Tổng hợp số liệu dashboard: ảnh theo split/loài, trạng thái gallery, lỗi cấu hình.
+# Tổng hợp trạng thái kho ảnh từ SQLite.
 def public_stats(repository: Repository, service: SearchService | None = None) -> dict[str, Any]:
     stats = repository.dashboard_stats()
     service = service or SearchService(repository.config, repository)
@@ -198,15 +170,10 @@ def public_stats(repository: Repository, service: SearchService | None = None) -
     except AppError as exc:
         if exc.code not in {"CONFIG_MISMATCH", "CONFIG_CONFLICT"}:
             raise
-        splits, gallery_species = dataset_manifest_stats(repository.config)
-        return {**stats, "dataset_splits": splits, "dataset_gallery_by_species": gallery_species,
+        return {**stats, "dataset_gallery_by_species": stats["catalog_by_species"],
                 "valid_candidates": 0, "rejected_candidates": [], "gallery_ready": False,
                 "acceptance_ready": False, "calibration_ready": False, "setup_error": exc.message}
-    splits, gallery_species = dataset_manifest_stats(repository.config)
-    # Ảnh thêm từ giao diện không nằm trong manifest nguồn: cột loài phải bao được số ảnh đã duyệt.
-    for item in stats["by_species"]:
-        gallery_species[item["species"]] = max(gallery_species.get(item["species"], 0), int(item["total"]))
-    return {**stats, "dataset_splits": splits, "dataset_gallery_by_species": gallery_species,
+    return {**stats, "dataset_gallery_by_species": stats["catalog_by_species"],
             "valid_candidates": len(loaded.candidates),
             "rejected_candidates": [item.__dict__ for item in loaded.rejected],
             "gallery_ready": len(loaded.candidates) >= 5, "acceptance_ready": len(loaded.candidates) >= 500,
@@ -326,14 +293,13 @@ async def history_api(request: Request) -> JSONResponse:
     config, repository, _ = request_services(request)
     query_id = int(request.path_params["query_id"])
     rows = repository.get_search_items(query_id)
-    originals = repository.original_paths([row["image_id"] for row in rows])
     items = []
     for row in rows:
         items.append(
             {
                 **row,
                 "species_name": row.get("species_name") or "Chưa định danh",
-                "image": result_image(config, originals.get(row["image_id"]), row["processed_path"]),
+                "image": result_image(config, row["cutout_path"]),
             }
         )
     if not items:
@@ -485,7 +451,12 @@ async def gallery_update_api(request: Request) -> JSONResponse:
 async def gallery_image_api(request: Request):
     service = gallery_service(request)
     path = await run_in_threadpool(service.image_path, request.path_params["image_id"], request.path_params["kind"])
-    return FileResponse(path, media_type="image/png")
+    if request.path_params["kind"] == "processed":
+        def render():
+            return encode_processed_png(preprocess_image(path.read_bytes(),
+                preprocess_version=service.config.preprocess_version))
+        return Response(await run_in_threadpool(render), media_type="image/png")
+    return FileResponse(path)
 
 
 # Xử lý AppError: trả JSON lỗi, mã 409 nếu hệ thống đang bận.

@@ -152,7 +152,7 @@ def rank_scored_candidates(candidates, components: list[Scores], weights: Weight
             SearchItem(
                 rank=len(items) + 1,
                 image_id=candidate.image_id,
-                processed_path=candidate.processed_path,
+                cutout_path=candidate.cutout_path,
                 species_name=candidate.species_name,
                 scores=scores,
             )

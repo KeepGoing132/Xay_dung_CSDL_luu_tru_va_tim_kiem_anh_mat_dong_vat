@@ -425,20 +425,9 @@
 
   // Hiển thị thẻ thống kê, biểu đồ loài và danh sách cấu hình.
   function renderStats(stats) {
-    const splitTotals = stats.split_totals || {};
-    const splits = Object.keys(splitTotals).filter((key) => Number(splitTotals[key] || 0) > 0);
-    const splitNote = splits.length ? `Trong CSDL: ${splits.join(" · ")}` : "Chưa nhập ảnh nào vào CSDL";
-    const datasetSplits = stats.dataset_splits || {};
-    const validationCount = Number(datasetSplits.validation ?? stats.validation ?? 0);
-    const validationNote = validationCount > 0
-      ? "Chọn cấu hình và trọng số" : "Bộ ảnh hiện hành không tách validation";
-    const testCount = Number(datasetSplits.test ?? stats.test ?? 0);
-    const testNote = testCount > 0 ? "Tách riêng, không nhập CSDL" : "Chưa có tập test độc lập";
     const entries = [
-      ["Tổng ảnh", stats.total_images, splitNote, false],
+      ["Tổng ảnh", stats.total_images, "Danh sách ảnh trong SQLite", false],
       ["Gallery hợp lệ", stats.valid_candidates, `${stats.approved_gallery} ảnh được duyệt; đã kiểm tra file và vector`, true],
-      ["Validation", validationCount, validationNote, false],
-      ["Test", testCount, testNote, false],
       ["Lượt truy vấn", stats.searches, "Đã lưu trong SQLite", false],
     ];
     $("#stats-grid").innerHTML = entries.map(([label, value, note, featured]) => `<article class="stat-card${featured ? " featured" : ""}"><small>${label}</small><strong>${Number(value).toLocaleString("vi-VN")}</strong><span>${note}</span></article>`).join("");
@@ -448,7 +437,7 @@
       ? `${icon("check")}Đủ 500 ứng viên hợp lệ`
       : `${icon("info")}Chưa đủ 500 ứng viên hợp lệ`;
 
-    $("#gallery-issues").innerHTML = (stats.rejected_candidates || []).map((item) => `<div class="warning-item">Ảnh #${item.image_id} · ${escapeHtml(item.processed_path)}: ${escapeHtml(item.reason)}</div>`).join("");
+    $("#gallery-issues").innerHTML = (stats.rejected_candidates || []).map((item) => `<div class="warning-item">Ảnh #${item.image_id} · ${escapeHtml(item.cutout_path)}: ${escapeHtml(item.reason)}</div>`).join("");
     const maxSpecies = Math.max(...stats.by_species.map((item) => item.total), 1);
     const approvedBySpecies = Object.fromEntries((stats.by_species || []).map((item) => [item.species, item.total]));
     const galleryTotals = stats.dataset_gallery_by_species || {};
@@ -459,7 +448,7 @@
       const outer = Math.max(item.total / maxSpecies * 255, 4);
       const inner = item.total ? Math.max(item.approved / maxSpecies * 255, 0) : 0;
       return `<div class="species-bar" title="${escapeHtml(item.species)}: ${item.total} ảnh gallery, ${item.approved} đã duyệt"><span>${item.total}</span><i style="height:${outer}px"><b style="height:${inner}px"></b></i><small>${escapeHtml(item.species)}</small></div>`;
-    }).join("") || `<p class="vector-meta">Chưa có ảnh gallery trong manifest nguồn.</p>`;
+    }).join("") || `<p class="vector-meta">Chưa có ảnh trong kho.</p>`;
     $("#config-list").innerHTML = stats.configs.map((item) => {
       const type = String(item.feature_type).toLowerCase();
       return `<article class="config-item color-${type}"><span>${escapeHtml(item.feature_type)}</span><div><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.preprocess_version)}</small></div><code>${Number(item.dimension).toLocaleString("vi-VN")}D</code></article>`;
@@ -477,7 +466,7 @@
       const timestamp = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(row.created_at)
         ? `${row.created_at.replace(" ", "T")}Z` : row.created_at;
       const date = new Intl.DateTimeFormat("vi-VN", { dateStyle: "short", timeStyle: "short" }).format(new Date(timestamp));
-      return `<button class="history-item" type="button" data-query-id="${row.query_id}"><span class="history-icon">#${row.query_id}</span><span><strong>${row.candidate_count} ứng viên</strong><small>${date}</small></span><small>${formatNumber(row.duration_ms)} ms</small></button>`;
+      return `<button class="history-item" type="button" data-query-id="${row.query_id}"><span class="history-icon">#${row.query_id}</span><span><strong>Lượt tìm kiếm</strong><small>${date}</small></span><small>${formatNumber(row.duration_ms)} ms</small></button>`;
     }).join("") : `<div class="history-placeholder"><h2>Chưa có truy vấn</h2><p>Thực hiện một lần tìm kiếm để bắt đầu.</p></div>`;
     $$(".history-item", $("#history-list")).forEach((button) => button.addEventListener("click", () => loadHistoryDetail(button.dataset.queryId, button)));
     window.FaunaMotion?.reveal($("#history-list"));
@@ -598,11 +587,11 @@
       if (force || signature !== lastReviewSignature) {
         lastReviewSignature = signature;
         $("#review-select-page").checked = false;
-        const statusLabel = { approved: "Đã duyệt", pending: "Cần duyệt mask", rejected: "Đã loại", not_imported: "Chưa lưu đặc trưng" };
+        const statusLabel = { approved: "Đã duyệt", pending: "Cần duyệt mask", rejected: "Đã loại", removed: "Đã xóa khỏi kho", not_imported: "Chưa lưu đặc trưng" };
         $("#mask-review-grid").innerHTML = data.items.map((item) => `<article class="mask-review-card">
           <div class="mask-pair"><figure><img src="${item.original_url}" alt="Ảnh nguồn ${escapeHtml(item.species)}" loading="lazy"><figcaption>Ảnh nguồn</figcaption></figure>
           <figure class="transparent-preview">${item.mask_url ? `<img src="${item.mask_url}" alt="Mask tách nền" loading="lazy">` : `<div class="mask-placeholder">Chưa tách nền</div>`}<figcaption>PNG tách nền</figcaption></figure></div>
-          <label><input class="mask-review-checkbox" type="checkbox" value="${item.source_id}" ${item.image_id ? "" : "disabled"}> ${escapeHtml(item.species)} · ${escapeHtml(item.split)}</label>
+          <label><input class="mask-review-checkbox" type="checkbox" value="${item.source_id}" ${item.image_id && item.quality_status !== "removed" ? "" : "disabled"}> ${escapeHtml(item.species)}</label>
           <p>${statusLabel[item.quality_status] || item.quality_status}</p><small>${escapeHtml(item.source_path)}</small></article>`).join("") || "<p>Chưa có ảnh tách nền. Chạy bước 1 hoặc bỏ chọn bộ lọc để xem ảnh nguồn.</p>";
         window.FaunaMotion?.reveal($("#mask-review-grid"));
       }

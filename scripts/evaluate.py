@@ -45,6 +45,25 @@ def validate_query_split(rows, records):
             raise ValueError(f"Query has not been approved: {row['relative_path']}")
 
 
+def archived_gallery_records(config, records, candidates):
+    """Join the current candidate list to the optional historical provenance."""
+    if not records:
+        return []
+    originals = load_query_originals(config, config.source_manifest_path) if config.source_manifest_path.exists() else {}
+    active = {candidate.image_id for candidate in candidates}
+    archive = []
+    for record in records:
+        if record['image_id'] not in active:
+            continue
+        mask = config.resolve_data_path(record['cutout_path']).read_bytes()
+        processed = preprocess_image(mask, preprocess_version=config.preprocess_version)
+        original = originals.get(record['source_path'], {})
+        archive.append({**record, 'split': 'gallery', 'group_id': original.get('group_id', record['source_path']),
+                        'original_path': record['cutout_path'], 'original_sha256': sha256(mask).hexdigest(),
+                        'processed_sha256': processed.pixel_sha256})
+    return archive
+
+
 def parse_weight_overrides(spec, weights):
     """Phân tích 'TÊN:khóa=giá_trị,khóa=giá_trị;...' thành các bộ trọng số thử nghiệm.
 
@@ -84,18 +103,17 @@ def parse_weight_overrides(spec, weights):
 
 def load_query_originals(config, manifest_path):
     """Tra nguồn ảnh truy vấn theo đường dẫn ảnh hoặc đường dẫn mask của nó."""
-    from backend.services.processing_service import DatasetProcessingService
-    processing = DatasetProcessingService(config)
+    from backend.common.config import OFFICIAL_MASK_DIRECTORY
     originals = {}
     with manifest_path.open(encoding="utf-8-sig", newline="") as stream:
         for source in csv.DictReader(stream):
             originals[source["relative_path"]] = source
-            try:
-                originals[config.relative_to_data(processing.cutout_path(source))] = source
-            except ValueError:
-                # Bộ test độc lập nằm ngoài cây nguồn dataset512-left nên không có
-                # đường dẫn mask tương ứng; tra trực tiếp bằng relative_path.
-                continue
+            source_path = config.resolve_data_path(source['relative_path'])
+            if source_path.is_relative_to(config.source_root.resolve()):
+                name = source_path.relative_to(config.source_root.resolve())
+                for directory in ('background_removed', 'background_removed-test'):
+                    cutout = Path(directory) / OFFICIAL_MASK_DIRECTORY / name.parent / (name.name + '.png')
+                    originals[cutout.as_posix()] = source
     return originals
 
 
@@ -220,7 +238,7 @@ def main():
     manifest = args.manifest or config.source_manifest_path
     with manifest.open(encoding="utf-8-sig", newline="") as stream:
         all_rows = list(csv.DictReader(stream))
-    records = repository.audit_image_records()
+    records = archived_gallery_records(config, repository.audit_image_records(), loaded.candidates)
     rows = [row for row in all_rows if row["split"] == args.split]
     validate_query_split(rows, records)
     split_groups = {}
@@ -265,7 +283,7 @@ def main():
         for name, family in families.items():
             runs[f"ALL4_{name}"] = Weights.from_dict({key: value * (2 if key in family else 1) for key, value in weights.items()})
     if args.use_selected_weights:
-        runtime_selection = selected_path if args.output_dir else config.selected_weights_path
+        runtime_selection = selected_path
         if not runtime_selection.exists():
             raise ValueError("Run full validation first to select weights")
         selected = json.loads(runtime_selection.read_text(encoding="utf-8"))
@@ -295,8 +313,6 @@ def main():
             "validation_mean_same_species_p5": best["mean_all_known_p5"], "weights": json.loads(best["weights"]),
             "rule": "max validation mean_all_known_p5; no failed queries; tie by run_id; labels only, not visual judgments"}, indent=2), encoding="utf-8")
         # Only the selected parameters are runtime data; full reports stay outside.
-        config.selected_weights_path.parent.mkdir(parents=True, exist_ok=True)
-        config.selected_weights_path.write_bytes(selected_path.read_bytes())
     experiment = {**signature, "split": args.split, "n_queries": len(rows), "candidate_count": len(loaded.candidates),
                   "query_keys": [r["relative_path"] for r in rows],
                   "rejected_candidates": [r.__dict__ for r in loaded.rejected],

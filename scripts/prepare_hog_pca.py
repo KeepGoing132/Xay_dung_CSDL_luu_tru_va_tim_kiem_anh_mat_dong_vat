@@ -25,8 +25,7 @@ from backend.services.processing_service import DatasetProcessingService
 from backend.core.preprocessing import preprocess_image
 from backend.storage.repository import Repository
 from backend.core.similarity import rank_candidates
-from scripts.evaluate import validate_query_split, write_csv
-from scripts.prepare_dataset import prepare_sources
+from scripts.evaluate import archived_gallery_records, validate_query_split, write_csv
 
 
 # Đọc file CSV (UTF-8 BOM) thành danh sách dict theo tên cột.
@@ -83,11 +82,11 @@ def main():
                         help='Maximum validation P@5 loss allowed relative to baseline (default .01)')
     args=parser.parse_args()
     if not 0<=args.max_p5_loss<=.1:parser.error('max-p5-loss must be in [0,.1]')
-    base=AppConfig.default(BUNDLE_NAME);repo=Repository(base);bundle=repo.ensure_bundle()
+    base=AppConfig.default(BUNDLE_NAME);repo=Repository(base);repo.create_schema();bundle=repo.ensure_bundle()
     loaded=repo.load_candidates(bundle)
     if len(loaded.candidates)<500 or loaded.rejected:raise ValueError('Prepare at least 500 valid baseline gallery images first')
     fingerprint=repo.gallery_fingerprint(bundle)
-    records={r['image_id']:r for r in repo.audit_image_records()}
+    records={r['image_id']:r for r in archived_gallery_records(base, repo.audit_image_records(), loaded.candidates)}
     sources=read_rows(base.source_manifest_path)
     validation=[{**r,'split':'validation','mask_split':r['split']} for r in sources if r['split']=='test']
     validate_query_split(validation,list(records.values()))
@@ -148,7 +147,7 @@ def main():
         from backend.learning.calibration import calibrated_specs
         calibrated=calibrated_specs(config,specs)
         trial=descriptor_bundle(config,calibrated)
-        candidates=tuple(Candidate(c.image_id,c.processed_path,c.species_name,
+        candidates=tuple(Candidate(c.image_id,c.cutout_path,c.species_name,
             feature_bundle({k:a[i] for k,a in gallery.items()},trial)) for i,c in enumerate(loaded.candidates))
         trial_queries=[(row,{**v,'hog':model.transform(v['hog'])}) for row,v in queries]
         result,rows=evaluate_vectors(candidates,trial_queries,trial,config)
@@ -164,7 +163,7 @@ def main():
     chosen=min(eligible,key=lambda m:m['hog_dimension'])
     config,candidates=prepared[chosen['profile']]
     if repo.gallery_fingerprint(bundle)!=fingerprint:raise ValueError('Gallery changed during validation; rerun')
-    config.ensure_runtime_dirs();prepare_sources(config)
+    config.ensure_runtime_dirs()
     compressed=Repository(config);compressed.create_schema();actual_bundle=compressed.ensure_bundle()
     # Rebind trial IDs/signatures to the real config IDs in the new database.
     features={c.image_id:feature_bundle(c.features.vectors,actual_bundle) for c in candidates}

@@ -12,9 +12,11 @@ def main() -> None:
     config = AppConfig.default()
     config.ensure_runtime_dirs()
     repository = Repository(config)
-    repository.create_schema()
+    backup = repository.create_schema()
     print(f"Database: {config.db_path}")
-    print("Schema ready; run scripts/prepare_dataset.py before retrieval")
+    if backup:
+        print(f"Backup before migration: {backup}")
+    print("SQLite catalog ready")
 
 
 if __name__ == "__main__":
