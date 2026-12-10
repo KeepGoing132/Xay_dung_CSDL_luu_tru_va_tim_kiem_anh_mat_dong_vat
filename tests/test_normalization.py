@@ -45,6 +45,13 @@ def test_add_image_with_crop_differs_from_center_crop(gallery):
     left = service.add_images([("left.png", payload)], "fox", crop=CropBox(x=0, y=0, size=400))
     center = service.add_images([("center.png", payload)], "fox")
     assert len(left["added"]) == 1 and len(center["added"]) == 1, "hai vùng cắt khác nhau là hai ảnh khác nhau"
+    image_id = left['added'][0]['image_id']
+    assert image_id in {row['image_id'] for row in service.processing.sources()}
+    assert service.processing.preview_path(image_id, 'original').is_file()
+    service.processing.review([image_id], 'approved')
+    assert service.repository.image_records([image_id])[image_id]['status'] == 'approved'
+    duplicate = service.add_images([('same-crop.png', payload)], 'fox', crop=CropBox(x=0, y=0, size=400))
+    assert not duplicate['added'] and duplicate['errors'][0]['code'] == 'DUPLICATE_IMAGE'
     with pytest.raises(AppError):
         service.add_images([("a.png", payload), ("b.png", png(23))], "fox", crop=CropBox(x=0, y=0, size=100))
 
@@ -62,4 +69,11 @@ def test_normalize_web_api(gallery, monkeypatch):
         assert len(response.json()["steps"]) == 6 and response.json()["crop"]["size"] == 400
         assert client.post("/api/normalize", data={"use_crop": "false"}).status_code == 422
         page = client.get("/")
-        assert 'id="view-normalize"' in page.text
+        assert page.status_code == 200
+        for view in ('processing', 'normalize', 'method'):
+            assert f'data-view="{view}"' not in page.text
+            assert f'id="view-{view}"' not in page.text
+        gallery_start = page.text.index('id="view-gallery"')
+        history_start = page.text.index('id="view-history"')
+        assert 'id="gallery-batch"' in page.text[gallery_start:history_start]
+        assert 'data-processing-action="pipeline"' in page.text[gallery_start:history_start]

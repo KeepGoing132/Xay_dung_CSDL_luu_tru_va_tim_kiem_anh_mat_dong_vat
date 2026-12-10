@@ -8,6 +8,7 @@ import numpy as np
 from PIL import Image
 import pytest
 from starlette.testclient import TestClient
+from conftest import write_test_model
 
 from backend.learning.calibration_preparation import descriptor_bundle, prepare_calibration
 from backend.learning.codebook import codebook_path, with_codebook_specs
@@ -63,6 +64,7 @@ def ready(app_config):
     service, rows = sources(app_config)
     masks=[{**row,'relative_path':app_config.relative_to_data(service.cutout_path({'source_path': row['relative_path'], 'cutout_path': None}))} for row in rows]
     prepare_calibration(app_config,masks,minimum_gallery=5)
+    write_test_model(app_config)
     repo=Repository(app_config);repo.create_schema()
     summary=IngestionService(app_config,repo).import_rows(masks)
     assert summary.failed == 0,summary.errors
@@ -91,7 +93,7 @@ def test_database_accepts_only_the_four_supported_feature_types(app_config):
     repo.create_schema()
     repo.create_schema()
     with repo.connect() as db:
-        db.execute("INSERT INTO images(source_path,source_kind) VALUES ('one.png','dataset')")
+        db.execute("INSERT INTO images(source_path) VALUES ('one.png')")
         for name in ('HOG', 'SPATIAL_HSV', 'ROOTSIFT_VLAD', 'GABOR'):
             db.execute("INSERT INTO features VALUES (1,?,'[0]')", (name,))
         with pytest.raises(sqlite3.IntegrityError):
@@ -189,6 +191,7 @@ def test_pipeline_uses_sqlite_and_does_not_implicitly_approve_sources(app_config
     masks = [{**row, 'relative_path': app_config.relative_to_data(
         service.cutout_path({'source_path': row['relative_path'], 'cutout_path': None}))} for row in rows]
     prepare_calibration(app_config, masks, minimum_gallery=5)
+    write_test_model(app_config)
     repo = Repository(app_config)
     repo.create_schema()
     repo.ensure_bundle()
@@ -214,9 +217,13 @@ def test_frozen_calibration_rejects_changed_gallery(ready):
 def test_query_cache_and_failure_are_explicit(app_config,monkeypatch):
     service=DatasetProcessingService(app_config)
     calls=[]
+    temporary_paths=[]
     def model(arguments,log,cancelled):
         calls.append(arguments)
         source=Path(arguments[arguments.index('--input')+1]);output=Path(arguments[arguments.index('--output')+1])
+        temporary_paths.append(source.parent)
+        assert not source.is_relative_to(app_config.data_root)
+        log.write_text('model output', encoding='utf-8')
         with Image.open(source) as im:mask=im.convert('RGBA')
         mask.putpixel((0,0),(*mask.getpixel((0,0))[:3],0));output.mkdir(parents=True,exist_ok=True)
         mask.save(output/(source.name+'.png'))
@@ -224,9 +231,47 @@ def test_query_cache_and_failure_are_explicit(app_config,monkeypatch):
     raw=png(Image.new('RGB',(520,520),(50,100,150)))
     first=service.query_cutout(raw,CropBox(0,0,512))
     assert service.query_cutout(raw,CropBox(0,0,512))==first and len(calls)==1
-    monkeypatch.setattr(service,'_model',lambda *args:(_ for _ in ()).throw(ValueError('GPU unavailable')))
+    assert not any(path.exists() for path in temporary_paths)
+    def fail(arguments, log, cancelled):
+        temporary_paths.append(log.parent)
+        log.write_text('GPU unavailable', encoding='utf-8')
+        raise ValueError('GPU unavailable')
+    monkeypatch.setattr(service,'_model',fail)
     with pytest.raises(AppError) as error:service.query_cutout(png(Image.new('RGB',(512,512),(2,3,4))))
     assert error.value.code=='BACKGROUND_FAILED'
+    assert not any(path.exists() for path in temporary_paths)
+    assert not (app_config.data_root / 'processing_jobs').exists()
+    assert not (app_config.data_root / 'manifests').exists()
+
+
+def test_batch_segmentation_publishes_system_temp_masks_and_updates_catalog(app_config, monkeypatch):
+    from threading import Event
+    service = DatasetProcessingService(app_config)
+    source = app_config.source_root / 'cat/one.png'
+    source.parent.mkdir(parents=True)
+    Image.new('RGB', (512, 512), (12, 34, 56)).save(source)
+    service.repository.create_schema()
+    temporary_paths = []
+    def model(arguments, log, cancelled, progress):
+        inputs = Path(arguments[arguments.index('--input') + 1])
+        outputs = Path(arguments[arguments.index('--output') + 1])
+        temporary_paths.append(inputs.parent)
+        outputs.mkdir()
+        log.write_text('model output', encoding='utf-8')
+        for path in inputs.iterdir():
+            with Image.open(path) as image:
+                mask = image.convert('RGBA')
+            mask.putpixel((0, 0), (12, 34, 56, 0))
+            mask.save(outputs / (path.name + '.png'))
+    monkeypatch.setattr(service, '_model', model)
+    result = service.run('remove_background', None, lambda **event: None, Event(), 'batch')
+    assert result['segmentation']['succeeded'] == 1
+    row = service.sources()[0]
+    assert row['cutout_path'] and row['status'] == 'pending'
+    assert service.cutout_path(row).is_file()
+    assert not any(path.exists() for path in temporary_paths)
+    assert not list(app_config.data_root.rglob('*.part'))
+    assert not (app_config.data_root / 'processing_jobs').exists()
 
 
 def test_web_single_config_search_and_initial_setup(ready,monkeypatch,app_config):
@@ -259,4 +304,4 @@ def test_new_database_page_does_not_claim_retrieval_ready(app_config,monkeypatch
         assert not stats['acceptance_ready'] and not stats['calibration_ready']
     with repo.connect() as db:
         with pytest.raises(sqlite3.IntegrityError):
-            db.execute("INSERT INTO images(source_path,source_kind,status) VALUES ('foo.png','unknown','pending')")
+            db.execute("INSERT INTO images(source_path,status) VALUES ('foo.png','unknown')")

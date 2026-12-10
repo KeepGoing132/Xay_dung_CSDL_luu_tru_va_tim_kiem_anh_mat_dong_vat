@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-import csv
 from hashlib import sha256
 from pathlib import Path
 import shutil
@@ -12,6 +11,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from backend.common.config import (AppConfig, BACKGROUND_MODEL_SHA256, OFFICIAL_QUERY_PIPELINE,
                                 SOURCE_PREPROCESS_VERSION)
+from backend.common.dataset import read_source_rows
 from backend.services.ingestion import IngestionService
 from backend.core.preprocessing import encode_processed_png, preprocess_image
 
@@ -35,8 +35,7 @@ def main() -> None:
     parser.add_argument("--threads", type=int, default=4)
     args = parser.parse_args()
     config = AppConfig.default()
-    with args.manifest.open(encoding="utf-8-sig", newline="") as stream:
-        rows = list(csv.DictReader(stream))
+    rows = read_source_rows(config, args.manifest)
     cache = config.data_root / "background_removed" / "queries" / OFFICIAL_QUERY_PIPELINE
     cache.mkdir(parents=True, exist_ok=True)
     if args.work_dir.exists():

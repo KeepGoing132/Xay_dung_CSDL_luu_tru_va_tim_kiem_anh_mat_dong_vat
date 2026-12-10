@@ -5,6 +5,7 @@ import numpy as np
 from PIL import Image
 import pytest
 from starlette.testclient import TestClient
+from conftest import write_test_model
 
 from backend.common.errors import AppError
 from backend.learning.calibration_preparation import prepare_calibration
@@ -47,6 +48,7 @@ def gallery(app_config, monkeypatch):
     service, rows = sources(app_config)
     masks = [{**row, "relative_path": app_config.relative_to_data(service.cutout_path({'source_path': row['relative_path'], 'cutout_path': None}))} for row in rows]
     prepare_calibration(app_config, masks, minimum_gallery=5)
+    write_test_model(app_config)
     repository = Repository(app_config)
     repository.create_schema()
     assert IngestionService(app_config, repository).import_rows(masks).failed == 0
@@ -74,7 +76,7 @@ def test_added_images_wait_for_review_then_join_search(gallery):
     assert candidate_count(search) == before + 2
     rows = service.repository.image_records(ids).values()
     assert all(row["status"] == "approved" and row["species_name"] == "red fox" for row in rows)
-    assert not service.config.additions_manifest_path.exists()
+    assert not (service.config.data_root / 'manifests').exists()
     path = service.image_path(ids[0], "cutout")
     with Image.open(path) as image:
         assert image.mode == "RGBA" and image.size == (512, 512)
@@ -102,14 +104,34 @@ def test_remove_and_restore_original_images(gallery):
     assert [item["image_id"] for item in removed["items"]] == [target]
     with pytest.raises(AppError) as error:
         service.update([target], "approve")
-    assert error.value.code == "INVALID_ACTION", "ảnh gốc không duyệt ở đây"
+    assert error.value.code == "INVALID_ACTION", "ảnh đã xóa phải được khôi phục trước"
     service.update([target], "restore")
     assert candidate_count(search) == 5
-    # Ảnh gốc bị loại vì lý do khác không được khôi phục từ trang gallery.
     service.repository.set_statuses([(target, "approved", "rejected")])
-    with pytest.raises(AppError):
-        service.update([target], "restore")
-    assert service.repository.image_records([target])[target]["status"] == "rejected"
+    service.update([target], "restore")
+    assert service.repository.image_records([target])[target]["status"] == "pending"
+    service.update([target], "approve")
+    assert candidate_count(search) == 5
+
+
+def test_pending_catalog_images_use_common_review_without_bypassing_processing(app_config):
+    source = app_config.source_root / 'cat/pending.png'
+    source.parent.mkdir(parents=True)
+    Image.new('RGB', (512, 512), (12, 34, 56)).save(source)
+    repository = Repository(app_config)
+    repository.create_schema()
+    service = GalleryService(app_config, repository)
+    item, = service.listing('pending')['items']
+    assert not item['ready'] and item['cutout_url'] is None
+    assert item['image_url'].endswith('/original')
+    assert 'uploaded' not in item
+    with pytest.raises(AppError) as error:
+        service.update([item['image_id']], 'approve')
+    assert error.value.code == 'IMAGE_NOT_READY'
+    service.update([item['image_id']], 'reject')
+    assert service.listing('removed')['items'][0]['quality_status'] == 'rejected'
+    service.update([item['image_id']], 'restore')
+    assert service.listing('pending')['items'][0]['image_id'] == item['image_id']
 
 
 def test_model_failure_is_reported(gallery, monkeypatch):
@@ -169,21 +191,24 @@ def test_scan_finds_new_files_in_source_folder_and_imports_them(gallery):
     scanned = {item["path"]: item for item in service.scan()["items"]}
     assert set(scanned) == {fox, loose, copy}
     assert scanned[fox]["species"] == "red fox" and scanned[fox]["status"] == "new"
-    assert scanned[loose]["species"] is None
+    assert scanned[loose]["species"] is None and scanned[loose]["status"] == "invalid"
     assert scanned[copy]["status"] == "duplicate"
     result = service.import_scanned([fox, loose])
     assert [item["species"] for item in result["added"]] == ["red fox"]
     assert [error["code"] for error in result["errors"]] == ["INVALID_SPECIES"]
-    assert service.import_scanned([loose], "owl")["added"][0]["species"] == "owl"
+    owl_path = config.source_root / "owl/loose.png"
+    owl_path.parent.mkdir(exist_ok=True)
+    config.resolve_data_path(loose).rename(owl_path)
+    owl = config.relative_to_data(owl_path)
+    assert service.import_scanned([owl])["added"][0]["species"] == "owl"
     remaining = {item["path"] for item in service.scan()["items"]}
     assert remaining == {copy}, "ảnh đã nhập không hiện lại khi quét"
     again = service.import_scanned([fox])
     assert not again["added"] and again["errors"][0]["code"] == "DUPLICATE_IMAGE"
     with pytest.raises(AppError):
-        service.import_scanned(["manifests/" + config.additions_manifest_path.name])
-    scanned_sources = {row["source_path"] for row in service.repository.audit_image_records()
-                       if row["source_kind"] == "upload"}
-    assert scanned_sources == {fox, loose}
+        service.import_scanned([config.relative_to_data(config.source_manifest_path)])
+    registered_sources = {row['source_path'] for row in service.processing.sources()}
+    assert {fox, owl} <= registered_sources
     service.update([item["image_id"] for item in service.listing("pending")["items"]], "approve")
     assert candidate_count(search) == 7
 
@@ -200,6 +225,6 @@ def test_scan_web_api(gallery, monkeypatch):
         assert [item["path"] for item in scan["items"]] == [path]
         assert client.get(scan["items"][0]["preview_url"]).status_code == 200
         assert client.get("/api/gallery/scan/preview?path=../database/schema.sql").status_code == 422
-        imported = client.post("/api/gallery/scan/import", json={"paths": [path]})
+        imported = client.post("/api/gallery/scan/import", json={"paths": [path], "species": "cat"})
         assert imported.status_code == 200 and imported.json()["added"][0]["species"] == "wolf"
         assert client.get("/api/gallery/scan").json()["total"] == 0

@@ -54,6 +54,11 @@ scripts/                   SCRIPT DÒNG LỆNH · chuẩn bị dữ liệu, họ
 tests/                     pytest + node --test
 docs/                      Tài liệu: sơ đồ kiến trúc, báo cáo, đề bài
 data/                      Dữ liệu runtime (không đưa vào git)
+  dataset512-left/         Ảnh nguồn RGB512 trong images512/
+  background_removed/      PNG tách nền của gallery và bộ đệm truy vấn
+  background_removed-test/ PNG phục vụ đánh giá, ngoài danh mục truy hồi
+  calibration/             Mô hình đặc trưng đóng băng theo profile
+  foreground4_hogpca512.db  Danh mục ảnh, vector và lịch sử tìm kiếm
 ```
 
 ## Cơ sở dữ liệu
@@ -62,7 +67,7 @@ data/                      Dữ liệu runtime (không đưa vào git)
 
 | Bảng | Dữ liệu |
 |---|---|
-| `images` | Tên loài, đường dẫn ảnh nguồn và PNG trong suốt, trạng thái và loại nguồn |
+| `images` | Tên loài, đường dẫn ảnh nguồn và PNG trong suốt, trạng thái xét duyệt |
 | `features` | Mỗi ảnh có bốn dòng khóa ghép (image_id, feature_type). Cột `vector_json` lưu mảng số JSON dạng `TEXT` để xem trực tiếp trong SQLite |
 | `search_history` | Mỗi lần tìm kiếm một dòng, gồm thời điểm, thời gian và năm cặp ID ảnh–điểm tổng |
 
@@ -70,26 +75,39 @@ Hệ thống tạo ảnh nền trắng từ PNG trong suốt khi cần hiển th
 Các ảnh nằm trên ổ đĩa. Tệp `data/calibration/<profile>/model.npz` chứa PCA, codebook VLAD
 và thang hiệu chỉnh. Danh mục và các thao tác trên giao diện đọc từ SQLite, không cần
 manifest CSV hoặc tệp JSON vận hành. JSON vẫn được dùng cho yêu cầu và phản hồi HTTP.
+Luồng demo nạp trực tiếp `model.npz`, không đọc hoặc tự ghép mô hình từ các tệp PCA,
+codebook, hiệu chỉnh và trọng số riêng. Khi tệp mô hình thiếu hoặc không hợp lệ,
+ứng dụng báo cần chuẩn bị hoặc khôi phục `model.npz`.
 
 `scripts/init_db.py` khởi tạo hoặc chuyển cấu trúc cũ trong một giao dịch. Bản sao
-trước chuyển đổi nằm trong `data/backups/`. Chuyển đổi giữ ID ảnh, toàn bộ vector,
+trước chuyển đổi nằm trong `../BTL_external/database-backups/`. Chuyển đổi giữ ID ảnh, toàn bộ vector,
 thứ hạng và điểm tổng của lịch sử. Sau khi đổi trạng thái hoặc vector, phiên bản kho
 trong SQLite thay đổi để lần tìm kế tiếp nạp lại ứng viên.
 
 ## Dữ liệu
 
 Kho vận hành có 781 ảnh RGB 512 × 512 đã duyệt, gồm 3.124 vector của 10 loài.
-50 ảnh dùng trong đợt đánh giá cũ được lưu trên ổ đĩa ngoài danh mục SQLite và
-được bỏ qua khi quét thư mục nguồn. Ứng dụng dùng một kho chung và không lưu chia tập.
-CSV cũ thuộc hồ sơ dữ liệu hoặc thí nghiệm, được dùng khi cần nhập hoặc đối chiếu bản cũ.
+50 ảnh đánh giá có PNG trong `background_removed-test`, nằm ngoài danh mục SQLite và
+được bỏ qua khi quét thư mục nguồn. Với PCA512, tập này phục vụ validation để chọn
+cấu hình; đánh giá test độc lập cần tập ảnh riêng. Ứng dụng dùng một kho chung và
+không lưu chia tập trong CSDL.
 
-## Pipeline chuẩn hóa ảnh trên giao diện
+Mọi ảnh được quản lý chung theo trạng thái `pending`, `approved`, `rejected` hoặc
+`removed`. Duyệt ảnh yêu cầu PNG tách nền hợp lệ và đủ bốn vector. Ảnh bị từ chối
+được khôi phục về chờ duyệt; ảnh bị xóa mềm được khôi phục về đang dùng.
 
-Trang **Chuẩn hóa ảnh** chạy đúng pipeline mà ảnh gallery và ảnh truy vấn cùng dùng, hiển thị
-kết quả từng bước: sửa hướng EXIF → cắt vuông (vùng tự chọn hoặc giữa ảnh) → RGB 512 →
-tách nền BiRefNet → mặt nạ alpha → ghép nền trắng, kèm kích thước, tỉ lệ giữ lại và thời gian.
-Ảnh đã chuẩn hóa có thể thêm thẳng vào gallery với đúng vùng cắt đã chọn
-(`backend/services/normalization_service.py`, `POST /api/normalize`).
+Hồ sơ nguồn nằm ngoài project tại `../BTL_external/dataset-audit/dataset512-left/`,
+gồm `manifest.csv`, `ATTRIBUTION.html` và `AFHQ-NOTICE.txt`. Các script nhập và đánh giá
+tự tìm CSV tại đó; cũng hỗ trợ bản đặt trong `data/dataset512-left/` khi đóng gói
+dữ liệu riêng. CSV lưu nguồn, nhãn loài và nhóm ảnh, dùng chung cho các profile.
+Đường dẫn trỏ tới ảnh RGB512 lưu sẵn nên không áp dụng lại vùng cắt của ảnh tải về.
+Tệp tạm và log mô hình nằm trong thư mục tạm của hệ điều hành, tự dọn sau mỗi lượt
+xử lý; lỗi mô hình vẫn được trả về cho giao diện.
+
+## Chuẩn hóa ảnh khi tìm kiếm
+
+Mục **Tìm kiếm** cho phép chọn vùng cắt vuông. Ứng dụng sửa hướng EXIF, đưa ảnh về
+RGB 512 × 512, tách nền và ghép nền trắng trước khi trích đặc trưng.
 
 Mỗi ảnh mới cần khoảng 20 giây tách nền vì mỗi lần gọi khởi động lại tiến trình mô hình;
 ảnh đã gặp được lấy từ bộ đệm mặt nạ nên gần như tức thì.
@@ -98,9 +116,9 @@ Mỗi ảnh mới cần khoảng 20 giây tách nền vì mỗi lần gọi kh�
 
 Mục **Quản lý gallery** cho phép:
 
-- Thêm ảnh từ máy (chọn ảnh, chọn thư mục hoặc kéo thả).
-- Quét thư mục gốc: chép ảnh vào `data/dataset512-left/images512/<loài>/` rồi bấm
-  **Quét thư mục**; tên thư mục con là tên loài.
+- Chép ảnh vào `data/dataset512-left/images512/<loài>/`. Mục **Quản lý gallery**
+  tự quét khi mở và kiểm tra lại khoảng 10 giây một lần. Chọn ảnh cần nhập,
+  sau đó duyệt tại tab **Chờ duyệt**.
 - Duyệt mask ảnh mới, xóa mềm và khôi phục ảnh.
 
 Ảnh mới dùng lại PCA, codebook và thang điểm đã đóng băng. Hệ thống phát hiện nội dung
@@ -118,7 +136,7 @@ SHA-256 `5600024376…`; bản gốc tải tại trang release v0.0.0 của remb
 .venv/Scripts/python.exe scripts/prepare_dataset.py
 ```
 
-Trên trang **Xử lý ảnh**, dùng **Tách nền**, **Trích đặc trưng và lưu CSDL** hoặc
+Trong **Quản lý gallery → Xử lý hàng loạt**, dùng **Tách nền**, **Trích đặc trưng và lưu CSDL** hoặc
 **Chạy cả hai bước**. Khi chưa có mô hình, quy trình có thể học tham số từ ảnh nguồn
 có PNG hợp lệ. PCA512 cần ít nhất 513 ảnh và đủ hạng số. Với kho đã có vector, cần
 khôi phục đúng mô hình nếu mất model.npz. Tiến độ tác vụ được lưu trong bộ nhớ của

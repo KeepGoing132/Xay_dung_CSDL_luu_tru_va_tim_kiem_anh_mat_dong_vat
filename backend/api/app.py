@@ -431,7 +431,7 @@ async def gallery_scan_import_api(request: Request) -> JSONResponse:
     body = await request.json()
     if not isinstance(body, dict):
         raise ValueError("Invalid scan import request")
-    result = await run_in_threadpool(service.import_scanned, body.get("paths"), body.get("species") or None)
+    result = await run_in_threadpool(service.import_scanned, body.get("paths"))
     return JSONResponse(result)
 
 
@@ -483,7 +483,12 @@ async def lifespan(app):
         await run_in_threadpool(processing_jobs().shutdown)
 
 
+async def favicon(request: Request) -> FileResponse:
+    return FileResponse(FRONTEND_ROOT / "static" / "favicon.svg", media_type="image/svg+xml")
+
+
 routes = [
+    Route("/favicon.ico", favicon),
     Route("/", homepage),
     Route("/api/dashboard", dashboard_api),
     Route("/api/search", search_api, methods=["POST"]),

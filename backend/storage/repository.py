@@ -11,6 +11,11 @@ from . import feature_storage
 
 
 class Repository:
+    IMAGE_SELECT = (
+        'SELECT i.*, (SELECT count(*) FROM features f WHERE f.image_id=i.image_id) AS feature_count '
+        'FROM images i'
+    )
+
     def __init__(self, config):
         self.config = config
 
@@ -57,8 +62,7 @@ class Repository:
     def source_records(self):
         with self.connect() as connection:
             return [dict(row) for row in connection.execute(
-                "SELECT i.*, (SELECT count(*) FROM features f WHERE f.image_id=i.image_id) AS feature_count "
-                "FROM images i WHERE source_kind='dataset' ORDER BY source_path"
+                self.IMAGE_SELECT + ' ORDER BY i.source_path'
             )]
 
     def image_records(self, image_ids):
@@ -66,7 +70,7 @@ class Repository:
             return {}
         placeholders = ','.join(['?'] * len(image_ids))
         with self.connect() as connection:
-            rows = connection.execute(f'SELECT * FROM images WHERE image_id IN ({placeholders})', image_ids)
+            rows = connection.execute(f'{self.IMAGE_SELECT} WHERE i.image_id IN ({placeholders})', image_ids)
             return {row['image_id']: dict(row) for row in rows}
 
     def set_cutout(self, image_id, cutout_path):
@@ -86,8 +90,8 @@ class Repository:
 
     GALLERY_VIEWS = {
         'active': "status='approved'",
-        'pending': "status='pending' AND source_kind='upload' AND cutout_path IS NOT NULL",
-        'removed': "(status='removed' OR (status='rejected' AND source_kind='upload'))",
+        'pending': "status='pending'",
+        'removed': "status IN ('removed', 'rejected')",
     }
 
     def _gallery_filter(self, view, species):
@@ -101,9 +105,10 @@ class Repository:
 
     def gallery_page(self, view, species, offset, limit):
         where, params = self._gallery_filter(view, species)
+        order = 'ASC' if view == 'active' else 'DESC'
         with self.connect() as connection:
             total = connection.execute(f'SELECT COUNT(*) FROM images WHERE {where}', params).fetchone()[0]
-            rows = connection.execute(f'SELECT * FROM images WHERE {where} ORDER BY image_id DESC LIMIT ? OFFSET ?',
+            rows = connection.execute(f'{self.IMAGE_SELECT} WHERE {where} ORDER BY i.image_id {order} LIMIT ? OFFSET ?',
                                       (*params, limit, offset))
             return total, [dict(row) for row in rows]
 
@@ -122,9 +127,8 @@ class Repository:
 
     def statistics_groups(self):
         with self.connect() as connection:
-            rows = connection.execute('SELECT species_name, status, source_kind, COUNT(*) AS image_count '
-                                      'FROM images GROUP BY species_name, status, source_kind '
-                                      'ORDER BY species_name, status, source_kind')
+            rows = connection.execute('SELECT species_name, status, COUNT(*) AS image_count '
+                                      'FROM images GROUP BY species_name, status ORDER BY species_name, status')
             return [dict(row) for row in rows]
 
     def copy_gallery_vectors(self, source, features_by_image_id, bundle):
@@ -141,7 +145,7 @@ class Repository:
                     self.store_vectors(target['image_id'], row['cutout_path'], features, bundle, status='approved')
             else:
                 self.insert_with_vectors(row['source_path'], row['cutout_path'], row['species_name'],
-                                         row['source_kind'], 'approved', features, bundle)
+                                         'approved', features, bundle)
 
     def dataset_integrity(self):
         with self.connect() as connection:
@@ -193,7 +197,7 @@ class Repository:
         connection.executemany('INSERT INTO features(image_id, feature_type, vector_json) VALUES (?,?,?)',
                                [(image_id, kind, raw) for kind, raw in vector_rows])
 
-    def insert_with_vectors(self, source_path, cutout_path, species, source_kind, status, features, bundle):
+    def insert_with_vectors(self, source_path, cutout_path, species, status, features, bundle):
         vectors = self._vector_rows(features, bundle)
         with self._gallery_write() as connection:
             feature_storage.bind_model(connection, bundle.signature)
@@ -202,8 +206,8 @@ class Repository:
             if existing:
                 raise invalid('DUPLICATE_IMAGE', 'Ảnh này đã có trong CSDL', image_id=existing[0])
             cursor = connection.execute(
-                'INSERT INTO images(species_name,source_path,cutout_path,status,source_kind) VALUES (?,?,?,?,?)',
-                (species, source_path, cutout_path, status, source_kind))
+                'INSERT INTO images(species_name,source_path,cutout_path,status) VALUES (?,?,?,?)',
+                (species, source_path, cutout_path, status))
             self._insert_vectors(connection, cursor.lastrowid, vectors)
             return cursor.lastrowid
 

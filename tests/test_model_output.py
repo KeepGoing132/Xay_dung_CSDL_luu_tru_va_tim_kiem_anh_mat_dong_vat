@@ -9,6 +9,25 @@ from backend.services.background_import import build_manifest
 from test_four_pipeline import sources as dataset
 
 
+def test_model_loader_requires_pack_without_reading_loose_artifacts(app_config, monkeypatch):
+    from pathlib import Path
+    from backend.common.errors import AppError
+    from backend.learning.model_pack import load_bundle, pack_path
+    directory = pack_path(app_config).parent
+    directory.mkdir(parents=True)
+    for name in ('gallery.json', 'rootsift_codebook.json', 'hog_pca.json'):
+        (directory / name).write_text('{}', encoding='utf-8')
+    original = Path.read_text
+    def read_text(path, *args, **kwargs):
+        if path.is_relative_to(directory):
+            raise AssertionError('Inference must not read loose model artifacts')
+        return original(path, *args, **kwargs)
+    monkeypatch.setattr(Path, 'read_text', read_text)
+    with pytest.raises(AppError, match='model.npz'):
+        load_bundle(app_config)
+    assert not pack_path(app_config).exists()
+
+
 def test_model_publishes_complete_png_without_replacing_existing_files(tmp_path, monkeypatch):
     source, destination = tmp_path / "source.png", tmp_path / "cutout.png"
     Image.new("RGB", (16, 16), (12, 34, 56)).save(source)

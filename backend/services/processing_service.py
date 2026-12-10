@@ -25,12 +25,23 @@ class ProcessingCancelled(Exception):
     pass
 
 
+def publish_cutout(produced: Path, target: Path):
+    """Publish a complete mask even when system temp and data use different drives."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_name(f'.{uuid4().hex}.part')
+    try:
+        with temporary.open('xb') as destination, produced.open('rb') as source:
+            shutil.copyfileobj(source, destination)
+        temporary.replace(target)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 class DatasetProcessingService:
     def __init__(self, config):
         self.config = config
         self.repository = Repository(config)
         self.cutouts = config.data_root / 'background_removed' / OFFICIAL_MASK_DIRECTORY
-        self.jobs_root = config.data_root / 'processing_jobs'
         self.model_script = config.project_root / 'animal_face_model' / 'remove_background.py'
         self.model_python = self.model_script.parent / '.venv' / 'Scripts' / 'python.exe'
         self._query_lock = QUERY_MODEL_LOCK
@@ -42,12 +53,13 @@ class DatasetProcessingService:
         if row['cutout_path']:
             return self.config.resolve_data_path(row['cutout_path'])
         source = self.config.resolve_data_path(row['source_path'])
-        relative = source.relative_to(self.config.source_root.resolve())
+        root = self.config.source_root.resolve()
+        relative = source.relative_to(root) if source.is_relative_to(root) else Path(row['source_path'])
         return self.cutouts / relative.parent / (relative.name + '.png')
 
     def preview_path(self, source_id, kind):
         row = self.repository.image_records([source_id]).get(source_id)
-        if not row or row['source_kind'] != 'dataset' or kind not in {'original', 'mask'}:
+        if not row or kind not in {'original', 'mask'}:
             raise ValueError('Invalid preview request')
         path = (self.config.resolve_data_path(row['source_path']) if kind == 'original'
                 else self.cutout_path(row))
@@ -79,6 +91,16 @@ class DatasetProcessingService:
                 'output_folder': self.config.relative_to_data(self.cutouts),
                 'database': self.config.relative_to_data(self.config.db_path), 'image_size': self.config.image_size}
 
+    def validate_ready(self, row):
+        if not row['cutout_path'] or row['feature_count'] != 4:
+            raise invalid('IMAGE_NOT_READY', 'Hãy tách nền và trích đủ bốn đặc trưng trước khi duyệt',
+                          image_id=row['image_id'])
+        try:
+            preprocess_image(self.cutout_path(row).read_bytes(), preprocess_version=self.config.preprocess_version)
+        except OSError as exc:
+            raise invalid('IMAGE_NOT_READY', 'Không tìm thấy PNG tách nền hợp lệ',
+                          image_id=row['image_id']) from exc
+
     def review(self, source_ids, status):
         if (not isinstance(status, str) or status not in {'approved', 'rejected', 'pending'} or not source_ids
                 or any(type(image_id) is not int for image_id in source_ids)):
@@ -89,7 +111,7 @@ class DatasetProcessingService:
             row = rows.get(image_id)
             if not row or row['feature_count'] != 4 or row['status'] == 'removed':
                 raise ValueError('Ảnh chưa có đủ đặc trưng hoặc đã bị xóa khỏi kho')
-            validate_cutout(self.config.resolve_data_path(row['source_path']), self.cutout_path(row))
+            self.validate_ready(row)
             decisions.append((image_id, row['status'], status))
         self.repository.set_statuses(decisions)
         return {'updated': len(decisions), 'quality_status': status}
@@ -142,21 +164,21 @@ class DatasetProcessingService:
         update(phase='remove_background', completed=reused, total=len(rows))
         if not pending:
             return {'succeeded': reused}
-        temporary_root = self.jobs_root / 'temporary'
-        temporary_root.mkdir(parents=True, exist_ok=True)
-        with self._query_lock, tempfile.TemporaryDirectory(prefix='dataset-mask-', dir=temporary_root) as directory:
+        with self._query_lock, tempfile.TemporaryDirectory(prefix='faunafind-dataset-') as directory:
             inputs, outputs = Path(directory) / 'input', Path(directory) / 'output'
             inputs.mkdir()
             jobs = []
             for row in pending:
                 source = self.config.resolve_data_path(row['source_path'])
-                name = f"{row['image_id']:09d}{source.suffix}"
-                shutil.copyfile(source, inputs / name)
-                jobs.append((row, source, name))
+                name = f"{row['image_id']:09d}.png"
+                normalized = preprocess_image(source.read_bytes(), preprocess_version=SOURCE_PREPROCESS_VERSION)
+                input_path = inputs / name
+                input_path.write_bytes(encode_processed_png(normalized))
+                jobs.append((row, input_path, name))
             succeeded = reused
             try:
                 self._model(['--input', str(inputs), '--output', str(outputs)],
-                            self.jobs_root / f'{job_id}.model.log', cancelled,
+                            Path(directory) / 'model.log', cancelled,
                             lambda done: update(completed=reused + done))
             finally:
                 for row, source, name in jobs:
@@ -165,8 +187,7 @@ class DatasetProcessingService:
                         continue
                     validate_cutout(source, produced)
                     target = self.cutout_path(row)
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    produced.replace(target)
+                    publish_cutout(produced, target)
                     if not row['cutout_path']:
                         self.repository.set_cutout(row['image_id'], self.config.relative_to_data(target))
                     succeeded += 1
@@ -198,7 +219,6 @@ class DatasetProcessingService:
             for index, row in enumerate(selected, 1):
                 preparing(source=row['source_path'])
                 cutout = self.cutout_path(row)
-                validate_cutout(self.config.resolve_data_path(row['source_path']), cutout)
                 processed = preprocess_image(cutout.read_bytes(), preprocess_version=bundle.preprocess_version)
                 self.repository.store_vectors(row['image_id'], row['cutout_path'], extract_features(processed, bundle), bundle)
                 preparing(completed=index, created=index)
@@ -214,15 +234,13 @@ class DatasetProcessingService:
         key = sha256((BACKGROUND_MODEL_SHA256 + pipeline).encode() + rgb_png).hexdigest()
         output = self.config.data_root / "background_removed" / "queries" / pipeline
         cutout = output / (key + ".png.png")
-        temporary_root = self.jobs_root / "temporary"
-        temporary_root.mkdir(parents=True, exist_ok=True)
-        with self._query_lock, tempfile.TemporaryDirectory(prefix="query-mask-", dir=temporary_root) as directory:
+        with self._query_lock, tempfile.TemporaryDirectory(prefix='faunafind-query-') as directory:
             input_path = Path(directory) / (key + ".png")
             input_path.write_bytes(rgb_png)
             try:
                 if not cutout.exists():
                     self._model(["--input", str(input_path), "--output", str(output)],
-                                self.jobs_root / "query-model.log", threading.Event())
+                                Path(directory) / 'model.log', threading.Event())
                 validate_cutout(input_path, cutout)
             except (OSError, ValueError) as exc:
                 raise invalid("BACKGROUND_FAILED", "Không thể tách nền ảnh truy vấn", reason=str(exc)) from exc
@@ -237,7 +255,6 @@ class ProcessingJobs:
         self._cancelled = threading.Event()
         self._worker = None
         self._active = None
-        self.service.jobs_root.mkdir(parents=True, exist_ok=True)
 
     def latest(self) -> dict | None:
         with self._lock:

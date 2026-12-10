@@ -7,6 +7,7 @@ import pytest
 
 from backend.learning.calibration_preparation import descriptor_bundle
 from backend.common.config import feature_specs_for
+from backend.common.dataset import read_source_rows
 from backend.common.models import Weights
 from backend.services.processing_service import DatasetProcessingService
 from scripts import evaluate
@@ -16,6 +17,7 @@ from scripts import evaluate
 def evaluation_cli(app_config, monkeypatch):
     rows = [dict(relative_path=f'{split}.png', group_id=split, split=split,
                  species_name='cat', quality_status='approved') for split in ('validation', 'test')]
+    app_config.source_manifest_path.parent.mkdir(parents=True, exist_ok=True)
     with app_config.source_manifest_path.open('w', encoding='utf-8', newline='') as stream:
         writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
         writer.writeheader()
@@ -46,6 +48,21 @@ def test_test_split_runs_fixed_weights_without_validation_selection(evaluation_c
     assert {f'ONLY_{key.upper()}' for key in feature_specs_for()} <= set(calls[0][1])
     assert not (output / 'selected_weights.json').exists()
     assert (output / 'metrics_test.csv').is_file()
+
+
+def test_evaluation_reads_provenance_from_external_archive(evaluation_cli, monkeypatch):
+    output, calls = evaluation_cli
+    config = evaluate.AppConfig.default()
+    local = config.source_manifest_path
+    archive = config.external_root / 'dataset-audit' / 'dataset512-left'
+    archive.mkdir(parents=True, exist_ok=True)
+    local.replace(archive / 'manifest.csv')
+    assert config.source_manifest_path == archive / 'manifest.csv'
+    monkeypatch.setattr('sys.argv', ['evaluate.py'])
+    evaluate.main()
+    assert calls[0][0][0]['split'] == 'test'
+    assert (output / 'metrics_test.csv').is_file()
+    assert not local.exists()
 
 
 def test_selected_weights_require_validation_and_matching_dataset(evaluation_cli, monkeypatch):
@@ -93,6 +110,36 @@ def test_queries_sharing_a_group_read_their_own_source(app_config, monkeypatch):
     _, metrics = evaluate.evaluate_runs(queries, {'fixed': Weights()}, app_config, None, [])
     assert payloads == [b'\x00', b'\x01']
     assert metrics[0]['n_failed'] == 0
+
+
+def test_dataset_provenance_uses_stored_rgb_without_reapplying_download_crop(app_config):
+    config = app_config.for_profile('foreground4-hogpca512-v1')
+    path = config.source_manifest_path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    row = dict(relative_path='images512/cat/one.png',
+               data_relative_path='dataset512-left/images512/cat/one.png',
+               species_name='cat', group_id='same-session', split='test',
+               quality_status='approved', crop_x='20', crop_y='10', crop_size='800')
+    with path.open('w', encoding='utf-8', newline='') as stream:
+        writer = csv.DictWriter(stream, fieldnames=list(row))
+        writer.writeheader()
+        writer.writerow(row)
+    normalized = read_source_rows(config)[0]
+    assert normalized['relative_path'] == row['data_relative_path']
+    assert normalized['group_id'] == 'same-session'
+    assert normalized['split'] == 'validation'
+    assert all(normalized[key] == '' for key in ('crop_x', 'crop_y', 'crop_size'))
+    assert read_source_rows(app_config)[0]['split'] == 'test'
+    originals = evaluate.load_query_originals(config, path)
+    assert originals['background_removed-test/foreground4-v1/cat/one.png.png'] == normalized
+
+
+def test_explicit_test_manifest_keeps_its_split_and_query_crop(app_config, tmp_path):
+    config = app_config.for_profile('foreground4-hogpca512-v1')
+    path = tmp_path / 'independent-test.csv'
+    path.write_text('relative_path,split,crop_x,crop_y,crop_size\nquery.png,test,0,0,128\n', encoding='utf-8')
+    row = read_source_rows(config, path)[0]
+    assert row['split'] == 'test' and row['crop_size'] == '128'
 
 
 def test_weight_override_parser_builds_variants_and_rejects_bad_specs():

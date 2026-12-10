@@ -16,10 +16,10 @@ def test_demo_default_query_uses_registered_pending_image(app_config, with_pendi
     repository = Repository(app_config)
     repository.create_schema()
     with repository.connect() as db, db:
-        db.execute("INSERT INTO images(source_path,cutout_path,source_kind,status) "
-                   "VALUES ('approved.png','approved-mask.png','dataset','approved')")
+        db.execute("INSERT INTO images(source_path,cutout_path,status) "
+                   "VALUES ('approved.png','approved-mask.png','approved')")
         if with_pending:
-            db.execute("INSERT INTO images(source_path,source_kind) VALUES ('pending.png','dataset')")
+            db.execute("INSERT INTO images(source_path) VALUES ('pending.png')")
             (app_config.data_root / 'pending.png').write_bytes(b'source')
     if with_pending:
         assert default_query(app_config) == app_config.data_root / 'pending.png'

@@ -1,15 +1,14 @@
 """Prepare immutable gallery-only calibration for the four-descriptor dataset."""
-import csv
 from PIL import Image
 from .background_import import build_manifest
 from ..learning.calibration_preparation import prepare_calibration
 from ..common.config import OFFICIAL_MASK_DIRECTORY
+from ..common.dataset import read_source_rows
 
 # Kiểm tra ảnh nguồn chuẩn hóa, dựng manifest mask gallery rồi fit calibration.
 def prepare_manifest_calibration(config, *, allow_partial=False, progress=None):
     source_manifest = config.source_manifest_path
-    with source_manifest.open(encoding="utf-8-sig", newline="") as stream:
-        sources = list(csv.DictReader(stream))
+    sources = read_source_rows(config)
     # The model receives the same normalized RGB canvas as query_cutout.
     for row in sources:
         with Image.open(config.resolve_data_path(row["relative_path"])) as image:

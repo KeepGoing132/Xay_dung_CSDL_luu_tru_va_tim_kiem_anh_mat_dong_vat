@@ -118,17 +118,13 @@ body.is-searching .image-preview::after { opacity: 1; animation: image-scan 2s e
 .result-card:first-child .rank-badge { animation: winner-glow 3s ease-in-out infinite; }
 .result-card img { transition: transform .6s var(--motion-ease); }
 .result-card:hover img { transform: scale(1.045); }
-.stat-card.featured { background: linear-gradient(130deg, #f36b2119, #9460ff0a), var(--surface); }
-.stat-card.featured strong { color: #ffb87d; }
-.stack-bar, .hsv-bin, .species-bar i { transform-origin: 50% 100%; }
-.chart-animate .stack-bar, .chart-animate .hsv-bin, .chart-animate .species-bar i { animation: bar-grow .9s var(--motion-ease) both; animation-delay: var(--bar-delay, 0ms); }
+.stack-bar, .hsv-bin { transform-origin: 50% 100%; }
+.chart-animate .stack-bar, .chart-animate .hsv-bin { animation: bar-grow .9s var(--motion-ease) both; animation-delay: var(--bar-delay, 0ms); }
 .method-card::after { animation: feature-blob 7s ease-in-out infinite alternate; opacity: .09; }
 .method-card:nth-child(2)::after { animation-delay: -2s; }.method-card:nth-child(3)::after { animation-delay: -4s; }
 .method-flow article:hover svg { animation: icon-wiggle .8s var(--motion-spring); }
 .method-flow article { transition: border-color .3s, box-shadow .3s; }
 .method-flow article:hover { border-color: #f36b2160; box-shadow: 0 0 30px #f36b210d; }
-.config-item { transition: transform .4s var(--motion-spring), background .25s; }
-.config-item:hover { transform: translateX(5px); background: #ffffff05; }
 .history-item { transition: background .25s, transform .35s var(--motion-ease); }
 .history-item:hover .history-icon { transform: rotate(-8deg) scale(1.07); }
 .history-icon { transition: transform .4s var(--motion-spring); }
@@ -186,7 +182,6 @@ body.is-searching .image-preview::after { opacity: 1; animation: image-scan 2s e
   #search-title { font-size: clamp(32px, 8.8vw, 42px); line-height: 1.28; }
   .aurora { opacity: .3; }
   .cursor-halo { display: none; }
-  .chart-panel .species-chart { grid-template-columns: none; grid-auto-columns: minmax(36px, 1fr); }
   .result-grid .result-card:last-child, .history-results .result-card:last-child { grid-column: auto; }
   .result-grid .result-card:last-child img { aspect-ratio: 1; }
 }

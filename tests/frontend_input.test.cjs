@@ -36,19 +36,31 @@ function setup() {
   };
   const requests = [];
   const revoked = [];
+  const timers = new Map();
+  let nextTimer = 0;
   let nextUrl = 0;
   const stats = {gallery_ready: true, by_species: [], configs: [], valid_candidates: 500};
   const context = {
-    document: {querySelector: node, querySelectorAll: () => [], body: node('body')},
+    document: {querySelector: node, querySelectorAll: (selector) => ({
+      '[data-processing-action]': [batchButton], '[data-view]': [galleryNav, searchNav],
+    })[selector] || [], body: node('body')},
     window: {__PROFILE__: 'foreground4-hogpca512-v1', __FEATURES__: [
       {key: 'hog'}, {key: 'spatial_hsv'}, {key: 'rootsift_vlad'}, {key: 'gabor'}],
       __INITIAL_STATS__: stats, __WEIGHT_PRESETS__: [], addEventListener() {}, scrollTo() {}},
     location: {hash: '', href: 'http://localhost/'}, history: {replaceState() {}},
     URL: {createObjectURL: () => `blob:${++nextUrl}`, revokeObjectURL: (url) => revoked.push(url)},
-    requestAnimationFrame: (callback) => callback(), setTimeout: () => 1, clearTimeout() {},
+    requestAnimationFrame: (callback) => callback(),
+    setTimeout(callback, delay) { timers.set(++nextTimer, {callback, delay}); return nextTimer; },
+    clearTimeout(id) { timers.delete(id); },
     FormData: class {constructor() {this.fields = new Map();} append(key, value) {this.fields.set(key, value);}},
     fetch: (url, options) => new Promise((resolve) => requests.push({url, options, resolve})),
   };
+  const batchButton = node('#test-batch-button');
+  batchButton.dataset.processingAction = 'pipeline';
+  const galleryNav = node('#test-gallery-nav');
+  galleryNav.dataset.view = 'gallery';
+  const searchNav = node('#test-search-nav');
+  searchNav.dataset.view = 'search';
   vm.runInNewContext(source, context);
   const choose = (file = {name: 'cat.png', type: 'image/png', size: 100}) => {
     node('#image-input').files = [file];
@@ -59,8 +71,76 @@ function setup() {
     image.naturalWidth = image.naturalHeight = 512;
     image.onload();
   };
-  return {node, choose, decode, requests, revoked, stats};
+  return {node, choose, decode, requests, revoked, stats, timers};
 }
+
+test('gallery detects a new folder image on the next scan and stops polling after leaving', async () => {
+  const {node, requests, timers} = setup();
+  const scans = () => requests.filter(({url}) => url.startsWith('/api/gallery/scan?'));
+  const folder = 'dataset512-left/images512';
+  node('#test-gallery-nav').events.click();
+  assert.equal(scans().length, 1);
+  scans()[0].resolve({ok: true, json: async () => ({folder, total: 0, items: []})});
+  await new Promise(setImmediate);
+  const next = [...timers.values()].find(({delay}) => delay === 10000);
+  assert.ok(next);
+  next.callback();
+  assert.equal(scans().length, 2);
+  scans()[1].resolve({ok: true, json: async () => ({folder, total: 1, items: [
+    {path: `${folder}/cat/new.png`, filename: 'new.png', species: 'cat', status: 'new', preview_url: '/preview'},
+  ]})});
+  await new Promise(setImmediate);
+  assert.match(node('#gallery-scan-grid').innerHTML, /new\.png/);
+  node('#test-search-nav').events.click();
+  assert.ok(![...timers.values()].some(({delay}) => delay === 10000));
+});
+
+test('gallery page selector jumps directly to a page and reflects the returned offset', async () => {
+  const {node, requests} = setup();
+  const pageRequest = () => requests.filter(({url}) => url.startsWith('/api/gallery?')).at(-1);
+  const resolvePage = (offset) => pageRequest().resolve({ok: true, json: async () => ({
+    view: 'active', total: 781, limit: 24, offset, items: [], species: [], counts: {active: 781},
+  })});
+  node('#test-gallery-nav').events.click();
+  resolvePage(0);
+  await new Promise(setImmediate);
+  const picker = node('#gallery-page-select');
+  assert.match(picker.innerHTML, /<option value="768">33<\/option>/);
+  assert.equal(picker.value, '0');
+  picker.value = '768';
+  picker.events.change({target: picker});
+  assert.equal(new URL(pageRequest().url, 'http://localhost').searchParams.get('offset'), '768');
+  resolvePage(768);
+  await new Promise(setImmediate);
+  assert.equal(picker.value, '768');
+  assert.equal(node('#gallery-next').disabled, true);
+});
+
+test('gallery batch panel starts processing and disables controls while running', async () => {
+  const {node, requests} = setup();
+  const panel = node('#gallery-batch');
+  panel.open = true;
+  const data = {total: 10, cutouts: 5, imported: 4, approved_gallery: 4};
+  const respond = (request, body) => request.resolve({ok: true, json: async () => body});
+  panel.events.toggle({currentTarget: panel});
+  const status = requests.at(-1);
+  const url = new URL(status.url, 'http://localhost');
+  assert.equal(url.pathname, '/api/processing');
+  assert.equal(url.searchParams.get('limit'), '1');
+  respond(status, {...data, busy: false, job: null});
+  await new Promise(setImmediate);
+  const start = node('#test-batch-button').events.click();
+  const post = requests.at(-1);
+  assert.equal(post.options.method, 'POST');
+  assert.deepEqual(JSON.parse(post.options.body), {action: 'pipeline', limit: null});
+  respond(post, {});
+  await new Promise(setImmediate);
+  respond(requests.at(-1), {...data, busy: true, job: {status: 'running', completed: 2, total: 10}});
+  await start;
+  assert.equal(node('#test-batch-button').disabled, true);
+  assert.equal(node('#processing-cancel').disabled, false);
+  assert.equal(node('#processing-progress-count').textContent, '2 / 10 ảnh');
+});
 
 test('invalid replacement clears the previous image and disables search', () => {
   for (const bad of [{name: 'notes.txt', type: 'text/plain', size: 10},

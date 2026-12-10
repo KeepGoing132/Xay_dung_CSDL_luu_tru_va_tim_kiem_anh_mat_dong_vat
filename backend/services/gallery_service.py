@@ -20,7 +20,7 @@ from ..core.cutouts import validate_cutout
 from ..core.preprocessing import encode_processed_png, preprocess_image
 from ..storage.repository import Repository
 from ..core.features import extract_features
-from .processing_service import DatasetProcessingService, QUERY_MODEL_LOCK
+from .processing_service import DatasetProcessingService, QUERY_MODEL_LOCK, publish_cutout
 
 MAX_FILES_PER_REQUEST = 20
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
@@ -60,14 +60,14 @@ class GalleryService:
     def _known_pixel_hashes(self):
         known = set()
         for row in self.repository.audit_image_records():
-            upload_mask = row['cutout_path'] if row['source_kind'] == 'upload' else None
-            path = self.config.resolve_data_path(upload_mask or row['source_path'])
+            cutout = self.config.resolve_data_path(row['cutout_path']) if row['cutout_path'] else None
             try:
-                if upload_mask:
+                if cutout and cutout.is_file():
                     # The mask preserves the normalized RGB of the selected crop.
-                    with Image.open(path) as mask:
+                    with Image.open(cutout) as mask:
                         known.add(sha256(mask.convert('RGB').tobytes()).hexdigest())
                 else:
+                    path = self.config.resolve_data_path(row['source_path'])
                     image = preprocess_image(path.read_bytes(), preprocess_version=SOURCE_PREPROCESS_VERSION)
                     known.add(image.pixel_sha256)
             except (OSError, AppError):
@@ -80,14 +80,16 @@ class GalleryService:
             raise ValueError("Invalid gallery page")
         species = normalize_species(species) if species else None
         total, rows = self.repository.gallery_page(view, species, offset, limit)
-        items = [{
-            "image_id": row["image_id"],
-            "species": row["species_name"] or "Chưa định danh",
-            "quality_status": "rejected" if row["status"] == "removed" else row["status"],
-            "uploaded": row["source_kind"] == "upload",
-            "image_url": f"/api/gallery/image/{row['image_id']}/processed",
-            "cutout_url": f"/api/gallery/image/{row['image_id']}/cutout",
-        } for row in rows]
+        items = []
+        for row in rows:
+            image_id = row['image_id']
+            has_mask = bool(row['cutout_path'] and self.config.resolve_data_path(row['cutout_path']).is_file())
+            items.append({
+                'image_id': image_id, 'species': row['species_name'] or 'Chưa định danh',
+                'quality_status': row['status'], 'ready': has_mask and row['feature_count'] == 4,
+                'image_url': f"/api/gallery/image/{image_id}/{'processed' if has_mask else 'original'}",
+                'cutout_url': f'/api/gallery/image/{image_id}/cutout' if has_mask else None,
+            })
         return {"view": view, "species_filter": species, "total": total, "offset": offset, "limit": limit,
                 "items": items, "counts": self.repository.gallery_counts(), "species": self.repository.species_names()}
 
@@ -111,6 +113,14 @@ class GalleryService:
     def _known_scan_paths(self):
         return {row['source_path'] for row in self.repository.audit_image_records()}
 
+    def _evaluation_sources(self):
+        from ..common.dataset import read_source_rows
+
+        if not self.config.source_manifest_path.is_file():
+            return set()
+        return {row['relative_path'] for row in read_source_rows(self.config)
+                if row['split'] in {'test', 'validation'}}
+
     # Kiểm tra đường dẫn nằm trong thư mục ảnh gốc; trả Path hợp lệ.
     def _scan_file(self, relative: str) -> Path:
         path = self.config.resolve_data_path(relative)
@@ -118,9 +128,17 @@ class GalleryService:
             raise invalid("INVALID_PATH", "Tệp không nằm trong thư mục ảnh gốc", path=relative)
         return path
 
+    @staticmethod
+    def _scan_species(path: Path, root: Path) -> str:
+        parts = path.relative_to(root).parts
+        if len(parts) < 2:
+            raise invalid("INVALID_SPECIES", "Hãy chuyển ảnh vào thư mục con mang tên loài")
+        return normalize_species(parts[0])
+
     def scan(self) -> dict:
         """Tìm ảnh có trong thư mục gốc nhưng chưa có trong danh sách ảnh SQLite."""
         known = self._known_scan_paths()
+        evaluation = self._evaluation_sources()
         root = self.scan_root.resolve()
         found = []
         if root.is_dir():
@@ -128,20 +146,16 @@ class GalleryService:
                 if not path.is_file() or path.suffix.lower() not in SCAN_EXTENSIONS:
                     continue
                 relative = self.config.relative_to_data(path)
-                if relative not in known and not self.config.archived_cutout_path(path).is_file():
+                if relative not in known and relative not in evaluation and not self.config.archived_cutout_path(path).is_file():
                     found.append((path, relative))
         known_pixels = self._known_pixel_hashes() if found else set()
         items = []
         for path, relative in found[:MAX_SCAN_ITEMS]:
-            parts = path.relative_to(root).parts
-            try:
-                species = normalize_species(parts[0]) if len(parts) > 1 else None
-            except AppError:
-                species = None
-            item = {"path": relative, "filename": path.name, "species": species, "size": path.stat().st_size,
+            item = {"path": relative, "filename": path.name, "species": None, "size": path.stat().st_size,
                     "status": "new", "message": None,
                     "preview_url": f"/api/gallery/scan/preview?path={quote(relative)}"}
             try:
+                item["species"] = self._scan_species(path, root)
                 if item["size"] > MAX_IMAGE_BYTES:
                     raise invalid("INVALID_IMAGE", "Ảnh vượt quá giới hạn 20 MB")
                 processed = preprocess_image(path.read_bytes(), None, preprocess_version=SOURCE_PREPROCESS_VERSION)
@@ -156,32 +170,32 @@ class GalleryService:
     def scan_preview(self, relative: str) -> Path:
         return self._scan_file(relative)
 
-    def import_scanned(self, paths: list[str], default_species: str | None = None) -> dict:
-        """Nhập các ảnh đã quét; loài lấy theo thư mục con, hoặc loài mặc định nếu ảnh nằm ngay thư mục gốc."""
+    def import_scanned(self, paths: list[str]) -> dict:
+        """Nhập ảnh đã quét và lấy loài theo thư mục con."""
         if not isinstance(paths, list) or not paths or any(not isinstance(value, str) for value in paths):
             raise ValueError("Choose scanned images")
         if len(paths) > MAX_FILES_PER_REQUEST:
             raise invalid("INVALID_IMAGE", f"Mỗi lần nhập tối đa {MAX_FILES_PER_REQUEST} ảnh")
         known = self._known_scan_paths()
+        evaluation = self._evaluation_sources()
         root = self.scan_root.resolve()
         groups: dict[str, list[dict]] = {}
         errors = []
         for relative in dict.fromkeys(paths):
             path = self._scan_file(relative)
-            if self.config.archived_cutout_path(path).is_file():
+            if relative in evaluation or self.config.archived_cutout_path(path).is_file():
                 errors.append({"filename": path.name, "code": "ARCHIVED_IMAGE",
                                "message": "Ảnh thuộc bộ đánh giá đã lưu trữ"})
                 continue
             if relative in known:
                 errors.append({"filename": path.name, "code": "DUPLICATE_IMAGE", "message": "Ảnh đã được nhập trước đó"})
                 continue
-            parts = path.relative_to(root).parts
-            species = parts[0] if len(parts) > 1 else default_species
-            if not species:
-                errors.append({"filename": path.name, "code": "INVALID_SPECIES",
-                               "message": "Ảnh nằm ngay thư mục gốc; hãy nhập tên loài trước khi nhập"})
+            try:
+                species = self._scan_species(path, root)
+            except AppError as exc:
+                errors.append({"filename": path.name, "code": exc.code, "message": exc.message})
                 continue
-            groups.setdefault(normalize_species(species), []).append(
+            groups.setdefault(species, []).append(
                 {"filename": path.name, "payload": path.read_bytes(), "scanned_from": relative})
         added = []
         for species, entries in groups.items():
@@ -245,9 +259,7 @@ class GalleryService:
 
     def _segment(self, items):
         """Use normalized model inputs in a temporary directory for one batch."""
-        temporary_root = self.processing.jobs_root / 'temporary'
-        temporary_root.mkdir(parents=True, exist_ok=True)
-        with QUERY_MODEL_LOCK, tempfile.TemporaryDirectory(prefix='gallery-add-', dir=temporary_root) as directory:
+        with QUERY_MODEL_LOCK, tempfile.TemporaryDirectory(prefix='faunafind-gallery-') as directory:
             root = Path(directory)
             inputs, outputs = root / 'input', root / 'output'
             inputs.mkdir()
@@ -261,7 +273,7 @@ class GalleryService:
             if needs_model:
                 try:
                     self.processing._model(['--input', str(inputs), '--output', str(outputs)],
-                                           self.processing.jobs_root / 'gallery-add-model.log', threading.Event())
+                                           root / 'model.log', threading.Event())
                 except (OSError, ValueError) as exc:
                     raise invalid('BACKGROUND_FAILED', 'Không thể tách nền ảnh mới', reason=str(exc)) from exc
             for item in items:
@@ -270,8 +282,7 @@ class GalleryService:
                 try:
                     validate_cutout(root / f"{item['stem']}.png", produced if produced.is_file() else target)
                     if produced.is_file():
-                        target.parent.mkdir(parents=True, exist_ok=True)
-                        produced.replace(target)
+                        publish_cutout(produced, target)
                 except (OSError, ValueError) as exc:
                     item['error'] = invalid('BACKGROUND_FAILED', 'Mask tách nền không hợp lệ', reason=str(exc))
 
@@ -291,7 +302,7 @@ class GalleryService:
                     with source_file.open('xb') as stream:
                         created_source = True
                         stream.write(item['source_payload'])
-            image_id = self.repository.insert_with_vectors(source, cutout, species, 'upload', 'pending', features, bundle)
+            image_id = self.repository.insert_with_vectors(source, cutout, species, 'pending', features, bundle)
         except Exception:
             if created_source:
                 source_file.unlink(missing_ok=True)
@@ -312,16 +323,18 @@ class GalleryService:
         decisions = []
         for image_id, row in records.items():
             status = row['status']
-            uploaded = row['source_kind'] == 'upload'
             allowed = {
-                'approve': uploaded and status == 'pending',
-                'reject': uploaded and status == 'pending',
+                'approve': status == 'pending',
+                'reject': status == 'pending',
                 'remove': status == 'approved',
-                'restore': status == 'removed' or (uploaded and status == 'rejected'),
+                'restore': status in {'removed', 'rejected'},
             }
             if not allowed[action]:
                 raise invalid('INVALID_ACTION', 'Không thể thực hiện thao tác với trạng thái hiện tại', image_id=image_id)
             target = {'approve': 'approved', 'reject': 'rejected', 'remove': 'removed', 'restore': 'approved'}
-            decisions.append((image_id, status, target[action]))
+            next_status = 'pending' if action == 'restore' and status == 'rejected' else target[action]
+            if next_status == 'approved':
+                self.processing.validate_ready(row)
+            decisions.append((image_id, status, next_status))
         self.repository.set_statuses(decisions)
         return {'updated': len(decisions), 'action': action}

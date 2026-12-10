@@ -6,7 +6,6 @@ CREATE TABLE IF NOT EXISTS images (
     source_path TEXT NOT NULL UNIQUE CHECK (length(source_path) > 0),
     cutout_path TEXT UNIQUE CHECK (length(cutout_path) > 0),
     status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected', 'removed')),
-    source_kind TEXT NOT NULL CHECK (source_kind IN ('dataset', 'upload')),
     CHECK (status NOT IN ('approved', 'removed') OR cutout_path IS NOT NULL)
 );
 

@@ -4,9 +4,7 @@ import argparse
 from collections import Counter
 from dataclasses import replace
 from hashlib import sha256
-import csv
 import json
-import shutil
 import sys
 from statistics import mean, median
 from time import perf_counter
@@ -15,6 +13,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from backend.common.config import AppConfig, BUNDLE_NAME, PCA_PROFILES, FEATURE_KEYS, feature_specs_for, default_weights_for
+from backend.common.dataset import read_source_rows
 from backend.learning.pca import PCAModel, fit_pca, save_pca, with_pca_specs
 from backend.learning.codebook import with_codebook_specs
 from backend.learning.calibration import canonical_hash, calibration_path, fit_calibration
@@ -26,12 +25,6 @@ from backend.core.preprocessing import preprocess_image
 from backend.storage.repository import Repository
 from backend.core.similarity import rank_candidates
 from scripts.evaluate import archived_gallery_records, validate_query_split, write_csv
-
-
-# Đọc file CSV (UTF-8 BOM) thành danh sách dict theo tên cột.
-def read_rows(path):
-    with path.open(encoding='utf-8-sig', newline='') as stream:
-        return list(csv.DictReader(stream))
 
 
 # Ghi JSON bất biến: giữ nguyên nếu đã tồn tại và trùng nội dung, báo lỗi nếu khác.
@@ -87,7 +80,7 @@ def main():
     if len(loaded.candidates)<500 or loaded.rejected:raise ValueError('Prepare at least 500 valid baseline gallery images first')
     fingerprint=repo.gallery_fingerprint(bundle)
     records={r['image_id']:r for r in archived_gallery_records(base, repo.audit_image_records(), loaded.candidates)}
-    sources=read_rows(base.source_manifest_path)
+    sources=read_source_rows(base)
     validation=[{**r,'split':'validation','mask_split':r['split']} for r in sources if r['split']=='test']
     validate_query_split(validation,list(records.values()))
     out=base.external_root/'evaluation/hog-pca-selection-v1';out.mkdir(parents=True,exist_ok=True)
@@ -169,10 +162,6 @@ def main():
     features={c.image_id:feature_bundle(c.features.vectors,actual_bundle) for c in candidates}
     print('Building separate compressed database',config.db_path.name,flush=True)
     compressed.copy_gallery_vectors(repo,features,actual_bundle)
-    if config.default_manifest_path.exists():
-        if config.default_manifest_path.read_bytes()!=base.default_manifest_path.read_bytes():
-            raise ValueError('Existing compressed import manifest differs; do not overwrite review decisions')
-    else:shutil.copyfile(base.default_manifest_path,config.default_manifest_path)
     final=compressed.load_candidates(actual_bundle)
     if len(final.candidates)!=len(loaded.candidates) or final.rejected:raise ValueError('Compressed gallery verification failed')
     report={'selected':chosen['profile'],'selection_split':'validation','validation_queries':len(validation),

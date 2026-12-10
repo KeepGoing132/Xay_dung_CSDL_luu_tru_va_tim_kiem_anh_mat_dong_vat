@@ -30,12 +30,8 @@
 
   const pageNames = {
     search: "Tìm kiếm ảnh",
-    dataset: "Sức khỏe dữ liệu",
-    processing: "Xử lý ảnh",
-    normalize: "Chuẩn hóa ảnh",
     gallery: "Quản lý gallery",
     history: "Lịch sử truy vấn",
-    method: "Phương pháp",
   };
 
   // Chuyển ký tự đặc biệt thành thực thể HTML để chèn an toàn.
@@ -88,10 +84,14 @@
     $(".sidebar").classList.remove("is-open");
     $(".mobile-menu").setAttribute("aria-expanded", "false");
     if (updateHash) history.replaceState(null, "", `#${name}`);
-    if (name === "dataset" || name === "history") refreshDashboard();
-    if (name === "processing") refreshProcessing(true);
-    if (name === "gallery") { refreshGallery(); scanGalleryFolder(); }
-    if (name === "normalize") loadSpeciesList();
+    if (name === "history") refreshDashboard();
+    galleryScanActive = name === "gallery";
+    clearTimeout(galleryScanTimer);
+    if (galleryScanActive) {
+      refreshGallery();
+      scanGalleryFolder();
+      if ($("#gallery-batch").open) refreshProcessing();
+    }
     window.FaunaMotion?.enter($(`#view-${name}`));
     window.scrollTo({ top: 0, behavior: window.FaunaMotion?.scrollBehavior() || "auto" });
   }
@@ -414,48 +414,12 @@
       const data = await response.json();
       state.stats = data.stats;
       state.history = data.history;
-      renderStats(data.stats);
       renderHistory(data.history);
       updateSearchButton();
-      if (showFeedback) showToast("Đã làm mới", "Thống kê và lịch sử đã được cập nhật.");
+      if (showFeedback) showToast("Đã làm mới", "Lịch sử đã được cập nhật.");
     } catch (error) {
       if (showFeedback) showToast("Không thể làm mới", error.message, true);
     }
-  }
-
-  // Hiển thị thẻ thống kê, biểu đồ loài và danh sách cấu hình.
-  function renderStats(stats) {
-    const entries = [
-      ["Tổng ảnh", stats.total_images, "Danh sách ảnh trong SQLite", false],
-      ["Gallery hợp lệ", stats.valid_candidates, `${stats.approved_gallery} ảnh được duyệt; đã kiểm tra file và vector`, true],
-      ["Lượt truy vấn", stats.searches, "Đã lưu trong SQLite", false],
-    ];
-    $("#stats-grid").innerHTML = entries.map(([label, value, note, featured]) => `<article class="stat-card${featured ? " featured" : ""}"><small>${label}</small><strong>${Number(value).toLocaleString("vi-VN")}</strong><span>${note}</span></article>`).join("");
-    const badge = $("#health-badge");
-    badge.classList.toggle("is-warning", !stats.acceptance_ready);
-    badge.innerHTML = stats.acceptance_ready
-      ? `${icon("check")}Đủ 500 ứng viên hợp lệ`
-      : `${icon("info")}Chưa đủ 500 ứng viên hợp lệ`;
-
-    $("#gallery-issues").innerHTML = (stats.rejected_candidates || []).map((item) => `<div class="warning-item">Ảnh #${item.image_id} · ${escapeHtml(item.cutout_path)}: ${escapeHtml(item.reason)}</div>`).join("");
-    const maxSpecies = Math.max(...stats.by_species.map((item) => item.total), 1);
-    const approvedBySpecies = Object.fromEntries((stats.by_species || []).map((item) => [item.species, item.total]));
-    const galleryTotals = stats.dataset_gallery_by_species || {};
-    const chartSpecies = Object.keys(galleryTotals).length
-      ? Object.keys(galleryTotals).sort().map((name) => ({species: name, total: galleryTotals[name], approved: approvedBySpecies[name] || 0}))
-      : (stats.by_species || []).map((item) => ({species: item.species, total: item.total, approved: item.total}));
-    $("#species-chart").innerHTML = chartSpecies.map((item) => {
-      const outer = Math.max(item.total / maxSpecies * 255, 4);
-      const inner = item.total ? Math.max(item.approved / maxSpecies * 255, 0) : 0;
-      return `<div class="species-bar" title="${escapeHtml(item.species)}: ${item.total} ảnh gallery, ${item.approved} đã duyệt"><span>${item.total}</span><i style="height:${outer}px"><b style="height:${inner}px"></b></i><small>${escapeHtml(item.species)}</small></div>`;
-    }).join("") || `<p class="vector-meta">Chưa có ảnh trong kho.</p>`;
-    $("#config-list").innerHTML = stats.configs.map((item) => {
-      const type = String(item.feature_type).toLowerCase();
-      return `<article class="config-item color-${type}"><span>${escapeHtml(item.feature_type)}</span><div><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.preprocess_version)}</small></div><code>${Number(item.dimension).toLocaleString("vi-VN")}D</code></article>`;
-    }).join("");
-    const navCount = $(".nav-count");
-    if (navCount) navCount.textContent = stats.valid_candidates;
-    window.FaunaMotion?.reveal($("#view-dataset"));
   }
 
   // Liệt kê lịch sử truy vấn kèm thời gian và số ứng viên.
@@ -492,14 +456,11 @@
   }
 
   $("#refresh-history").addEventListener("click", () => refreshDashboard(true));
-  let reviewOffset = 0;
   let processingBusy = false;
-  let lastReviewSignature = "";
   let processingPoll = null;
-  const reviewPageSize = 24;
 
   // Gửi yêu cầu POST JSON và trả về dữ liệu hoặc ném lỗi.
-  async function processingRequest(url, body) {
+  async function postJson(url, body) {
     const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error?.message || "Không thực hiện được tác vụ");
@@ -564,82 +525,60 @@
     $("#processing-source").classList.toggle("is-hidden", !job?.source);
   }
 
-  // Tải trạng thái xử lý, danh sách mask và tự thăm dò khi đang chạy.
-  async function refreshProcessing(force = false) {
+  // Theo dõi tác vụ hàng loạt và làm mới danh sách ảnh khi tác vụ kết thúc.
+  async function refreshProcessing() {
     clearTimeout(processingPoll);
     try {
-      const response = await fetch(`/api/processing?offset=${reviewOffset}&limit=${reviewPageSize}&ready_only=${$("#review-ready-only").checked}`);
+      const response = await fetch(apiUrl("/api/processing?limit=1"));
       const data = await response.json();
       if (!response.ok) throw new Error(data.error?.message || "Không đọc được trạng thái");
+      const finished = processingBusy && !data.busy;
       processingBusy = data.busy;
-      $(".processing-panel").classList.toggle("is-processing", data.busy);
+      $("#gallery-batch").classList.toggle("is-processing", data.busy);
       renderProcessingStatus(data);
+      renderProcessingNotice(data.job);
       $$("[data-processing-action]").forEach((button) => {
-        button.disabled = data.busy || (button.dataset.processingAction === "extract_features" && !data.cutouts);
+        button.disabled = data.busy || !data.total ||
+          (button.dataset.processingAction === "extract_features" && !data.cutouts);
       });
       $("#processing-cancel").disabled = !data.busy;
-      $("#processing-scope").disabled = data.busy;
-      $("#review-approve").disabled = data.busy;
-      $("#review-reject").disabled = data.busy;
-      const job = data.job;
-      renderProcessingNotice(job);
-      const signature = JSON.stringify(data.items);
-      if (force || signature !== lastReviewSignature) {
-        lastReviewSignature = signature;
-        $("#review-select-page").checked = false;
-        const statusLabel = { approved: "Đã duyệt", pending: "Cần duyệt mask", rejected: "Đã loại", removed: "Đã xóa khỏi kho", not_imported: "Chưa lưu đặc trưng" };
-        $("#mask-review-grid").innerHTML = data.items.map((item) => `<article class="mask-review-card">
-          <div class="mask-pair"><figure><img src="${item.original_url}" alt="Ảnh nguồn ${escapeHtml(item.species)}" loading="lazy"><figcaption>Ảnh nguồn</figcaption></figure>
-          <figure class="transparent-preview">${item.mask_url ? `<img src="${item.mask_url}" alt="Mask tách nền" loading="lazy">` : `<div class="mask-placeholder">Chưa tách nền</div>`}<figcaption>PNG tách nền</figcaption></figure></div>
-          <label><input class="mask-review-checkbox" type="checkbox" value="${item.source_id}" ${item.image_id && item.quality_status !== "removed" ? "" : "disabled"}> ${escapeHtml(item.species)}</label>
-          <p>${statusLabel[item.quality_status] || item.quality_status}</p><small>${escapeHtml(item.source_path)}</small></article>`).join("") || "<p>Chưa có ảnh tách nền. Chạy bước 1 hoặc bỏ chọn bộ lọc để xem ảnh nguồn.</p>";
-        window.FaunaMotion?.reveal($("#mask-review-grid"));
+      const scope = $("#processing-scope");
+      scope.disabled = data.busy;
+      $("#processing-scope option[value='5']").disabled = data.total < 5;
+      if (data.total < 5) scope.value = "";
+      if (data.busy) processingPoll = setTimeout(refreshProcessing, 1800);
+      if (finished) {
+        refreshGallery();
+        refreshDashboard(false);
       }
-      $("#review-page").textContent = data.page_total ? `Trang ${Math.floor(reviewOffset / reviewPageSize) + 1}/${Math.ceil(data.page_total / reviewPageSize)}` : "0 ảnh";
-      $("#review-prev").disabled = reviewOffset === 0;
-      $("#review-next").disabled = reviewOffset + reviewPageSize >= data.page_total;
-      if (data.busy) processingPoll = setTimeout(() => refreshProcessing(), 1800);
-      if (job?.status === "completed") refreshDashboard(false);
     } catch (error) {
       $("#processing-job").textContent = error.message;
       $("#processing-job-status").textContent = "Không tải được trạng thái";
       $("#processing-job-status").dataset.state = "failed";
-      if (processingBusy) processingPoll = setTimeout(() => refreshProcessing(), 3000);
+      if (processingBusy) processingPoll = setTimeout(refreshProcessing, 3000);
     }
   }
+
+  $("#gallery-batch").addEventListener("toggle", (event) => {
+    if (event.currentTarget.open) refreshProcessing();
+  });
 
   $$("[data-processing-action]").forEach((button) => button.addEventListener("click", async () => {
     try {
       $$("[data-processing-action]").forEach((item) => item.disabled = true);
       const value = $("#processing-scope").value;
-      await processingRequest("/api/processing", { action: button.dataset.processingAction, limit: value ? Number(value) : null });
-      await refreshProcessing(true);
+      await postJson(apiUrl("/api/processing"), { action: button.dataset.processingAction, limit: value ? Number(value) : null });
+      processingBusy = true;
+      await refreshProcessing();
     } catch (error) { showToast("Không chạy được", error.message, true); refreshProcessing(); }
   }));
   $("#processing-cancel").addEventListener("click", async () => {
-    try { await processingRequest("/api/processing/cancel", {}); refreshProcessing(); }
+    try { await postJson(apiUrl("/api/processing/cancel"), {}); refreshProcessing(); }
     catch (error) { showToast("Không dừng được", error.message, true); }
   });
-  $("#review-select-page").addEventListener("change", (event) => {
-    $$(".mask-review-checkbox:not(:disabled)").forEach((checkbox) => checkbox.checked = event.target.checked);
-  });
-  // Gửi các ảnh đã chọn lên API để duyệt hoặc loại mask.
-  async function reviewMasks(status) {
-    const ids = $$(".mask-review-checkbox:checked").map((checkbox) => Number(checkbox.value));
-    if (!ids.length) return showToast("Chọn ảnh trước", "Xem mask rồi đánh dấu các ảnh muốn dùng hoặc loại.");
-    try {
-      await processingRequest("/api/processing/review", { source_ids: ids, quality_status: status });
-      await refreshProcessing(true); refreshDashboard(false);
-    } catch (error) { showToast("Không cập nhật được", error.message, true); }
-  }
-  $("#review-approve").addEventListener("click", () => reviewMasks("approved"));
-  $("#review-reject").addEventListener("click", () => reviewMasks("rejected"));
-  $("#review-prev").addEventListener("click", () => { reviewOffset = Math.max(0, reviewOffset - reviewPageSize); refreshProcessing(true); });
-  $("#review-ready-only").addEventListener("change", () => { reviewOffset = 0; refreshProcessing(true); });
-  $("#review-next").addEventListener("click", () => { reviewOffset += reviewPageSize; refreshProcessing(true); });
   // ------------------------------------------------------------------ Quản lý gallery
-  const galleryState = { view: "active", offset: 0, pageSize: 24, files: [], adding: false };
-  const galleryUploadBatch = 5;
+  const galleryState = { view: "active", offset: 0, pageSize: 24 };
+  const galleryImportBatch = 5;
   const galleryActions = { active: ["remove"], pending: ["approve", "reject"], removed: ["restore"] };
   const galleryActionText = {
     approve: ["Đã đưa ảnh vào gallery", "Ảnh sẽ xuất hiện trong kết quả tìm kiếm."],
@@ -647,102 +586,6 @@
     remove: ["Đã xóa khỏi gallery", "Có thể khôi phục ở tab Đã xóa / loại."],
     restore: ["Đã khôi phục ảnh", "Ảnh được dùng lại để tìm kiếm."],
   };
-  // Kiểm tra tệp có phải ảnh JPG, PNG hoặc WebP hợp lệ.
-  const isImageFile = (file) => /^image\/(jpeg|png|webp)$/.test(file.type) || /\.(jpe?g|png|webp)$/i.test(file.name);
-
-  // Lọc danh sách tệp đã chọn và hiển thị số ảnh hợp lệ.
-  function setGalleryFiles(files) {
-    const all = [...files];
-    galleryState.files = all.filter(isImageFile);
-    const skipped = all.length - galleryState.files.length;
-    $("#gallery-selection").textContent = galleryState.files.length
-      ? `Đã chọn ${galleryState.files.length} ảnh${skipped ? ` · bỏ qua ${skipped} tệp không phải ảnh` : ""}`
-      : (skipped ? `Không có ảnh hợp lệ trong ${skipped} tệp đã chọn` : "Chưa chọn ảnh nào");
-    updateGalleryAddButton();
-  }
-
-  // Bật nút thêm ảnh khi đã chọn ảnh và nhập tên loài.
-  function updateGalleryAddButton() {
-    $("#gallery-add-button").disabled = galleryState.adding || !galleryState.files.length || !$("#gallery-species").value.trim();
-  }
-
-  // Thả thư mục: duyệt đệ quy bằng File System Entry API của trình duyệt.
-  async function entryFiles(entry) {
-    if (entry.isFile) return [await new Promise((resolve, reject) => entry.file(resolve, reject))];
-    if (!entry.isDirectory) return [];
-    const reader = entry.createReader();
-    const children = [];
-    for (;;) {
-      const batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
-      if (!batch.length) break;
-      children.push(...batch);
-    }
-    return (await Promise.all(children.map(entryFiles))).flat();
-  }
-
-  const galleryDrop = $("#gallery-drop");
-  ["dragenter", "dragover"].forEach((name) => galleryDrop.addEventListener(name, (event) => {
-    event.preventDefault();
-    galleryDrop.classList.add("is-dragging");
-  }));
-  ["dragleave", "drop"].forEach((name) => galleryDrop.addEventListener(name, (event) => {
-    event.preventDefault();
-    galleryDrop.classList.remove("is-dragging");
-  }));
-  galleryDrop.addEventListener("drop", async (event) => {
-    const entries = [...event.dataTransfer.items].map((item) => item.webkitGetAsEntry?.()).filter(Boolean);
-    try {
-      setGalleryFiles(entries.length ? (await Promise.all(entries.map(entryFiles))).flat() : event.dataTransfer.files);
-    } catch (error) {
-      showToast("Không đọc được thư mục", error.message, true);
-    }
-  });
-  $("#gallery-files").addEventListener("change", (event) => setGalleryFiles(event.target.files));
-  $("#gallery-folder").addEventListener("change", (event) => setGalleryFiles(event.target.files));
-  $("#gallery-species").addEventListener("input", updateGalleryAddButton);
-
-  $("#gallery-add-button").addEventListener("click", async () => {
-    const species = $("#gallery-species").value.trim();
-    const files = galleryState.files;
-    if (!files.length || !species) return;
-    const button = $("#gallery-add-button");
-    galleryState.adding = true;
-    button.classList.add("is-loading");
-    updateGalleryAddButton();
-    const added = [];
-    const errors = [];
-    try {
-      for (let start = 0; start < files.length; start += galleryUploadBatch) {
-        const batch = files.slice(start, start + galleryUploadBatch);
-        $("#gallery-add-progress").textContent = `Đang tách nền và trích đặc trưng ${Math.min(start + batch.length, files.length)}/${files.length} ảnh…`;
-        const payload = new FormData();
-        payload.append("species", species);
-        batch.forEach((file) => payload.append("images", file, file.webkitRelativePath || file.name));
-        const response = await fetch(apiUrl("/api/gallery/images"), { method: "POST", body: payload });
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error?.message || "Không thêm được ảnh");
-        added.push(...data.added);
-        errors.push(...data.errors);
-      }
-    } catch (error) {
-      errors.push({ filename: "Yêu cầu", message: error.message });
-    } finally {
-      galleryState.adding = false;
-      button.classList.remove("is-loading");
-      $("#gallery-add-errors").innerHTML = errors.map((item) => `<div class="warning-item">${escapeHtml(item.filename)}: ${escapeHtml(item.message)}</div>`).join("");
-      if (added.length) {
-        setGalleryFiles([]);
-        $("#gallery-files").value = "";
-        $("#gallery-folder").value = "";
-        showToast("Đã thêm ảnh", `${added.length} ảnh đang chờ duyệt mask${errors.length ? ` · ${errors.length} ảnh lỗi` : ""}.`);
-        selectGalleryView("pending");
-      } else {
-        updateGalleryAddButton();
-        if (errors.length) showToast("Không thêm được ảnh", `${errors.length} ảnh lỗi, xem chi tiết bên dưới.`, true);
-      }
-    }
-  });
-
   // Đổi tab gallery, đặt lại phân trang và tải danh sách tương ứng.
   function selectGalleryView(view) {
     galleryState.view = view;
@@ -757,16 +600,24 @@
   $$(".gallery-tab").forEach((tab) => tab.addEventListener("click", () => selectGalleryView(tab.dataset.galleryView)));
 
   // Tải danh sách ảnh gallery theo tab, bộ lọc và trang hiện tại.
+  let galleryRequest = 0;
   async function refreshGallery() {
+    const request = ++galleryRequest;
     const species = $("#gallery-filter").value;
     const query = `/api/gallery?view=${galleryState.view}&offset=${galleryState.offset}&limit=${galleryState.pageSize}${species ? `&species=${encodeURIComponent(species)}` : ""}`;
     try {
       const response = await fetch(apiUrl(query));
       const data = await response.json();
+      if (request !== galleryRequest) return;
       if (!response.ok) throw new Error(data.error?.message || "Không tải được gallery");
+      const lastOffset = Math.max(0, Math.ceil(data.total / data.limit) - 1) * data.limit;
+      if (data.offset > lastOffset) {
+        galleryState.offset = lastOffset;
+        return refreshGallery();
+      }
       renderGallery(data);
     } catch (error) {
-      $("#gallery-grid").innerHTML = `<p>${escapeHtml(error.message)}</p>`;
+      if (request === galleryRequest) $("#gallery-grid").innerHTML = `<p>${escapeHtml(error.message)}</p>`;
     }
   }
 
@@ -777,7 +628,6 @@
       if (badge) badge.textContent = Number(value).toLocaleString("vi-VN");
     });
     const options = data.species.map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join("");
-    $("#gallery-species-list").innerHTML = options;
     const filter = $("#gallery-filter");
     const selected = filter.value;
     filter.innerHTML = `<option value="">Tất cả</option>${options}`;
@@ -786,22 +636,33 @@
     const allowed = galleryActions[data.view];
     $$("[data-gallery-action]").forEach((button) => button.classList.toggle("is-hidden", !allowed.includes(button.dataset.galleryAction)));
     $("#gallery-select-page").checked = false;
-    const statusLabel = { approved: "Đang dùng", pending: "Chờ duyệt mask", rejected: "Đã xóa / loại" };
+    const statusLabel = { approved: "Đang dùng", pending: "Chờ duyệt", rejected: "Đã loại", removed: "Đã xóa" };
     const showMask = data.view !== "active";
     $("#gallery-grid").classList.toggle("is-dense", !showMask);
     $("#gallery-grid").innerHTML = data.items.map((item) => `<article class="mask-review-card">
-        <div class="mask-pair${showMask ? "" : " is-single"}"><figure><img src="${item.image_url}" alt="Ảnh ${escapeHtml(item.species)} #${item.image_id}" loading="lazy"><figcaption>Ảnh dùng tính đặc trưng</figcaption></figure>
-        ${showMask ? `<figure class="transparent-preview"><img src="${item.cutout_url}" alt="Mask tách nền #${item.image_id}" loading="lazy"><figcaption>PNG tách nền</figcaption></figure>` : ""}</div>
+        <div class="mask-pair${showMask ? "" : " is-single"}"><figure><img src="${item.image_url}" alt="Ảnh ${escapeHtml(item.species)} #${item.image_id}" loading="lazy"><figcaption>${item.cutout_url ? "Ảnh dùng tính đặc trưng" : "Ảnh nguồn"}</figcaption></figure>
+        ${showMask ? `<figure class="transparent-preview">${item.cutout_url ? `<img src="${item.cutout_url}" alt="Mask tách nền #${item.image_id}" loading="lazy">` : "<p>Chưa tách nền</p>"}<figcaption>PNG tách nền</figcaption></figure>` : ""}</div>
         <label><input class="gallery-checkbox" type="checkbox" value="${item.image_id}"> ${escapeHtml(item.species)} · #${item.image_id}</label>
-        <p>${statusLabel[item.quality_status] || item.quality_status}${item.uploaded ? " · thêm từ giao diện" : ""}</p>
+        <p>${item.quality_status === "pending" && !item.ready ? "Chờ xử lý ảnh" : statusLabel[item.quality_status] || item.quality_status}</p>
       </article>`).join("") || `<p>${{ active: "Gallery chưa có ảnh đang dùng.", pending: "Không có ảnh nào chờ duyệt.", removed: "Chưa có ảnh bị xóa hoặc loại." }[data.view]}</p>`;
-    $("#gallery-page").textContent = data.total ? `Trang ${Math.floor(data.offset / data.limit) + 1}/${Math.ceil(data.total / data.limit)} · ${data.total} ảnh` : "0 ảnh";
+    const pageCount = Math.ceil(data.total / data.limit);
+    const pageSelect = $("#gallery-page-select");
+    pageSelect.innerHTML = pageCount
+      ? Array.from({ length: pageCount }, (_, index) => `<option value="${index * data.limit}">${index + 1}</option>`).join("")
+      : '<option value="0">—</option>';
+    pageSelect.value = String(data.offset);
+    pageSelect.disabled = pageCount < 2;
+    $("#gallery-page").textContent = pageCount ? `/ ${pageCount} · ${data.total} ảnh` : "0 ảnh";
     $("#gallery-prev").disabled = data.offset === 0;
     $("#gallery-next").disabled = data.offset + data.limit >= data.total;
     window.FaunaMotion?.reveal($("#gallery-grid"));
   }
 
   $("#gallery-filter").addEventListener("change", () => { galleryState.offset = 0; refreshGallery(); });
+  $("#gallery-page-select").addEventListener("change", (event) => {
+    galleryState.offset = Number(event.target.value);
+    refreshGallery();
+  });
   $("#gallery-select-page").addEventListener("change", (event) => {
     $$(".gallery-checkbox").forEach((checkbox) => checkbox.checked = event.target.checked);
   });
@@ -813,35 +674,44 @@
     if (!ids.length) return showToast("Chọn ảnh trước", "Đánh dấu các ảnh muốn thao tác.");
     if (action === "remove" && !confirm(`Xóa ${ids.length} ảnh khỏi gallery? Ảnh không bị mất và có thể khôi phục ở tab Đã xóa / loại.`)) return;
     try {
-      await processingRequest(apiUrl("/api/gallery/update"), { image_ids: ids, action });
+      await postJson(apiUrl("/api/gallery/update"), { image_ids: ids, action });
       showToast(...galleryActionText[action]);
       await refreshGallery();
       refreshDashboard(false);
     } catch (error) { showToast("Không cập nhật được", error.message, true); }
   }));
 
-  // Quét thư mục ảnh gốc: ảnh chép tay vào images512/<loài>/ hiện ở đây để nhập vào gallery.
-  let galleryScanning = false;
-  // Bật nút nhập khi có ảnh quét mới được chọn và không đang xử lý.
+  let galleryScanActive = false;
+  let galleryScanTimer;
+  let scanInFlight = false;
+  let galleryImporting = false;
+  let lastScanItems;
+  const galleryScanInterval = 10000;
+
   function updateScanImportButton() {
-    $("#gallery-scan-import").disabled = galleryScanning || !$$(".gallery-scan-checkbox:checked").length;
+    $("#gallery-scan-import").disabled = galleryImporting || !$$(".gallery-scan-checkbox:checked").length;
   }
 
-  // Gọi API quét thư mục nguồn để tìm ảnh mới chưa nhập gallery.
-  async function scanGalleryFolder(showFeedback = false) {
-    const button = $("#gallery-scan-button");
-    button.disabled = true;
-    $("#gallery-scan-summary").textContent = "Đang quét…";
+  async function scanGalleryFolder() {
+    clearTimeout(galleryScanTimer);
+    if (!galleryScanActive || galleryImporting || scanInFlight) return;
+    if (document.hidden) {
+      galleryScanTimer = setTimeout(scanGalleryFolder, galleryScanInterval);
+      return;
+    }
+    scanInFlight = true;
     try {
-      const response = await fetch(apiUrl("/api/gallery/scan"));
+      const response = await fetch(apiUrl("/api/gallery/scan"), { cache: "no-store" });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error?.message || "Không quét được thư mục");
-      renderScan(data);
-      if (showFeedback) showToast("Đã quét thư mục", data.total ? `Tìm thấy ${data.total} ảnh mới.` : "Không có ảnh mới.");
+      if (galleryScanActive && !galleryImporting) renderScan(data);
     } catch (error) {
-      $("#gallery-scan-summary").textContent = error.message;
+      if (galleryScanActive && !galleryImporting) $("#gallery-scan-summary").textContent = error.message;
     } finally {
-      button.disabled = false;
+      scanInFlight = false;
+      if (galleryScanActive && !galleryImporting) {
+        galleryScanTimer = setTimeout(scanGalleryFolder, galleryScanInterval);
+      }
     }
   }
 
@@ -852,18 +722,21 @@
     $("#gallery-scan-summary").textContent = data.total
       ? `${data.total} ảnh mới · ${ready} ảnh nhập được${data.total > data.items.length ? ` · đang hiện ${data.items.length} ảnh đầu` : ""}`
       : "Không có ảnh mới trong thư mục";
+    const signature = JSON.stringify(data.items);
+    if (signature === lastScanItems) return;
+    lastScanItems = signature;
+    const selected = new Set($$(".gallery-scan-checkbox:checked").map((checkbox) => checkbox.value));
     $("#gallery-scan-select").checked = false;
     const statusText = { new: "Ảnh mới", duplicate: "Trùng ảnh đã có", invalid: "Không đọc được" };
     $("#gallery-scan-grid").innerHTML = data.items.map((item) => `<article class="mask-review-card scan-card" data-status="${item.status}">
         <div class="mask-pair is-single"><figure><img src="${item.preview_url}" alt="${escapeHtml(item.filename)}" loading="lazy"></figure></div>
-        <label><input class="gallery-scan-checkbox" type="checkbox" value="${escapeHtml(item.path)}" ${item.status === "new" ? "" : "disabled"}> ${escapeHtml(item.species || "Chưa rõ loài")}</label>
+        <label><input class="gallery-scan-checkbox" type="checkbox" value="${escapeHtml(item.path)}" ${item.status !== "new" ? "disabled" : selected.has(item.path) ? "checked" : ""}> ${escapeHtml(item.species || "Chưa rõ loài")}</label>
         <p>${item.message ? escapeHtml(item.message) : (statusText[item.status] || item.status)}</p>
         <small title="${escapeHtml(item.path)}">${escapeHtml(item.filename)}</small>
       </article>`).join("");
     updateScanImportButton();
   }
 
-  $("#gallery-scan-button").addEventListener("click", () => scanGalleryFolder(true));
   $("#gallery-scan-select").addEventListener("change", (event) => {
     $$(".gallery-scan-checkbox:not(:disabled)").forEach((checkbox) => checkbox.checked = event.target.checked);
     updateScanImportButton();
@@ -871,25 +744,25 @@
   $("#gallery-scan-grid").addEventListener("change", updateScanImportButton);
   $("#gallery-scan-import").addEventListener("click", async () => {
     const paths = $$(".gallery-scan-checkbox:checked").map((checkbox) => checkbox.value);
-    if (!paths.length) return;
+    if (!paths.length || galleryImporting) return;
     const button = $("#gallery-scan-import");
-    galleryScanning = true;
+    galleryImporting = true;
     button.classList.add("is-loading");
     updateScanImportButton();
     const added = [];
     const errors = [];
     try {
-      for (let start = 0; start < paths.length; start += galleryUploadBatch) {
-        const batch = paths.slice(start, start + galleryUploadBatch);
+      for (let start = 0; start < paths.length; start += galleryImportBatch) {
+        const batch = paths.slice(start, start + galleryImportBatch);
         $("#gallery-scan-progress").textContent = `Đang nhập ${Math.min(start + batch.length, paths.length)}/${paths.length} ảnh…`;
-        const data = await processingRequest(apiUrl("/api/gallery/scan/import"), { paths: batch, species: $("#gallery-species").value.trim() || null });
+        const data = await postJson(apiUrl("/api/gallery/scan/import"), { paths: batch });
         added.push(...data.added);
         errors.push(...data.errors);
       }
     } catch (error) {
       errors.push({ filename: "Yêu cầu", message: error.message });
     } finally {
-      galleryScanning = false;
+      galleryImporting = false;
       button.classList.remove("is-loading");
       $("#gallery-scan-errors").innerHTML = errors.map((item) => `<div class="warning-item">${escapeHtml(item.filename)}: ${escapeHtml(item.message)}</div>`).join("");
       if (added.length) {
@@ -902,183 +775,7 @@
     }
   });
 
-  // ------------------------------------------------------------------ Pipeline chuẩn hóa ảnh
-  const norm = { file: null, width: 0, height: 0, url: null, running: false, lastCrop: null };
-  const normCropInputs = ["x", "y", "size"].map((key) => $(`#norm-crop-${key}`));
-
-  // Nạp danh sách loài vào gợi ý nhập liệu ở trang chuẩn hóa.
-  async function loadSpeciesList() {
-    try {
-      const response = await fetch(apiUrl("/api/gallery?limit=1"));
-      const data = await response.json();
-      if (response.ok) $("#gallery-species-list").innerHTML = data.species.map((name) => `<option value="${escapeHtml(name)}">`).join("");
-    } catch (error) { /* danh sách gợi ý loài không bắt buộc */ }
-  }
-
-  // Trả về vùng crop hiện tại hoặc null nếu không bật cắt.
-  function normCrop() {
-    if (!$("#norm-use-crop").checked) return null;
-    return { x: Number($("#norm-crop-x").value), y: Number($("#norm-crop-y").value), size: Number($("#norm-crop-size").value) };
-  }
-
-  // Định vị khung cắt trên ảnh xem trước ở trang chuẩn hóa.
-  function updateNormFrame() {
-    const frame = $("#norm-crop-frame");
-    const crop = normCrop();
-    if (!crop || !norm.width) { frame.classList.add("is-hidden"); return; }
-    const image = $("#norm-preview");
-    const imageRect = image.getBoundingClientRect();
-    const wrapRect = $("#norm-preview-wrap").getBoundingClientRect();
-    const scale = Math.min(imageRect.width / norm.width, imageRect.height / norm.height);
-    const insetX = (imageRect.width - norm.width * scale) / 2;
-    const insetY = (imageRect.height - norm.height * scale) / 2;
-    Object.assign(frame.style, {
-      left: `${crop.x * scale + imageRect.left - wrapRect.left + insetX}px`,
-      top: `${crop.y * scale + imageRect.top - wrapRect.top + insetY}px`,
-      width: `${crop.size * scale}px`, height: `${crop.size * scale}px`,
-    });
-    frame.classList.remove("is-hidden");
-  }
-
-  // Giới hạn giá trị crop chuẩn hóa và làm mới khung cắt.
-  function updateNormRanges() {
-    const size = Number($("#norm-crop-size").value);
-    const x = $("#norm-crop-x");
-    const y = $("#norm-crop-y");
-    x.max = String(Math.max(0, norm.width - size));
-    y.max = String(Math.max(0, norm.height - size));
-    x.value = String(Math.min(Number(x.value), Number(x.max)));
-    y.value = String(Math.min(Number(y.value), Number(y.max)));
-    $("#norm-crop-x-output").textContent = x.value;
-    $("#norm-crop-y-output").textContent = y.value;
-    $("#norm-crop-size-output").textContent = `${size}px`;
-    normCropInputs.forEach(updateRangeFill);
-    updateNormFrame();
-  }
-
-  // Kiểm tra và nạp ảnh vào trang chuẩn hóa kèm xem trước.
-  function selectNormFile(file) {
-    if (!file) return;
-    if (!/^image\/(jpeg|png|webp)$/.test(file.type) || file.size > 20 * 1024 * 1024) {
-      showToast("Tệp không hợp lệ", "Hãy chọn ảnh JPG, PNG hoặc WebP tối đa 20 MB.", true);
-      return;
-    }
-    if (norm.url) URL.revokeObjectURL(norm.url);
-    norm.file = file;
-    norm.url = URL.createObjectURL(file);
-    const image = $("#norm-preview");
-    image.onload = () => {
-      norm.width = image.naturalWidth;
-      norm.height = image.naturalHeight;
-      const side = Math.min(norm.width, norm.height);
-      $("#norm-crop-size").max = String(side);
-      $("#norm-crop-size").value = String(side);
-      $("#norm-crop-x").value = String(Math.floor((norm.width - side) / 2));
-      $("#norm-crop-y").value = String(Math.floor((norm.height - side) / 2));
-      $("#norm-meta").textContent = `${file.name} · ${norm.width}×${norm.height}`;
-      $("#norm-preview-wrap").classList.remove("is-hidden");
-      $("#norm-upload").classList.add("is-hidden");
-      $("#norm-run").disabled = false;
-      $("#norm-save").classList.add("is-hidden");
-      updateNormRanges();
-    };
-    image.onerror = () => showToast("Không đọc được ảnh", "Tệp có thể bị hỏng.", true);
-    image.src = norm.url;
-  }
-
-  const normUpload = $("#norm-upload");
-  ["dragenter", "dragover"].forEach((name) => normUpload.addEventListener(name, (event) => { event.preventDefault(); normUpload.classList.add("is-dragging"); }));
-  ["dragleave", "drop"].forEach((name) => normUpload.addEventListener(name, (event) => { event.preventDefault(); normUpload.classList.remove("is-dragging"); }));
-  normUpload.addEventListener("drop", (event) => selectNormFile(event.dataTransfer.files[0]));
-  $("#norm-input").addEventListener("change", (event) => selectNormFile(event.target.files[0]));
-  $("#norm-preview-wrap").addEventListener("click", () => $("#norm-input").click());
-  $("#norm-use-crop").addEventListener("change", (event) => {
-    $("#norm-crop-controls").classList.toggle("is-disabled", !event.target.checked);
-    updateNormFrame();
-  });
-  normCropInputs.forEach((input) => input.addEventListener("input", updateNormRanges));
-  window.addEventListener("resize", updateNormFrame);
-
-  // Tạo FormData chứa tham số crop cho yêu cầu chuẩn hóa.
-  function normPayload() {
-    const payload = new FormData();
-    const crop = normCrop();
-    payload.append("use_crop", String(Boolean(crop)));
-    if (crop) {
-      payload.append("crop_x", crop.x);
-      payload.append("crop_y", crop.y);
-      payload.append("crop_size", crop.size);
-    }
-    return payload;
-  }
-
-  // Hiển thị các bước pipeline chuẩn hóa kèm ảnh và thông số.
-  function renderNormSteps(data) {
-    const labels = { width: "rộng", height: "cao", x: "x", y: "y", size: "cạnh", sha256: "SHA-256", coverage: "giữ lại %", soft_edge: "biên mềm %" };
-    $("#norm-steps").innerHTML = `<div class="norm-flow">${data.steps.map((step, index) => `
-      <article class="norm-step${step.key === "segment" ? " transparent-preview" : ""}">
-        <span class="norm-index">${index + 1}</span>
-        <img src="${step.image}" alt="${escapeHtml(step.title)}">
-        <h3>${escapeHtml(step.title)}</h3>
-        <p>${escapeHtml(step.description)}</p>
-        <dl>${Object.entries(step.meta).filter(([key]) => key !== "ms").map(([key, value]) => `<div><dt>${labels[key] || key}</dt><dd>${escapeHtml(value)}</dd></div>`).join("")}
-          <div><dt>thời gian</dt><dd>${formatNumber(step.meta.ms)} ms</dd></div></dl>
-      </article>`).join("")}</div>`;
-    $("#norm-summary").textContent = `Ảnh ${data.original.width}×${data.original.height} · vùng cắt (${data.crop.x}, ${data.crop.y}) cạnh ${data.crop.size}px · tổng ${formatNumber(data.total_ms)} ms`;
-    window.FaunaMotion?.reveal($("#norm-steps"));
-  }
-
-  $("#norm-form").addEventListener("submit", async (event) => {
-    event.preventDefault();
-    if (!norm.file || norm.running) return;
-    const button = $("#norm-run");
-    norm.running = true;
-    button.classList.add("is-loading");
-    button.disabled = true;
-    try {
-      const payload = normPayload();
-      payload.append("image", norm.file);
-      const response = await fetch(apiUrl("/api/normalize"), { method: "POST", body: payload });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error?.message || "Không chuẩn hóa được ảnh");
-      norm.lastCrop = normCrop();
-      renderNormSteps(data);
-      $("#norm-save").classList.remove("is-hidden");
-    } catch (error) {
-      showToast("Không chạy được pipeline", error.message, true);
-    } finally {
-      norm.running = false;
-      button.classList.remove("is-loading");
-      button.disabled = !norm.file;
-    }
-  });
-
-  $("#norm-add").addEventListener("click", async () => {
-    const species = $("#norm-species").value.trim();
-    if (!species) return showToast("Thiếu tên loài", "Nhập hoặc chọn tên loài trước khi thêm.", true);
-    if (JSON.stringify(normCrop()) !== JSON.stringify(norm.lastCrop)) {
-      return showToast("Vùng cắt đã đổi", "Chạy lại pipeline để xem kết quả với vùng cắt mới trước khi thêm.", true);
-    }
-    const button = $("#norm-add");
-    button.disabled = true;
-    try {
-      const payload = normPayload();
-      payload.append("species", species);
-      payload.append("images", norm.file, norm.file.name);
-      const response = await fetch(apiUrl("/api/gallery/images"), { method: "POST", body: payload });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error?.message || "Không thêm được ảnh");
-      if (data.errors.length) throw new Error(data.errors[0].message);
-      showToast("Đã thêm vào gallery", "Ảnh đang chờ duyệt ở trang Quản lý gallery.");
-    } catch (error) {
-      showToast("Không thêm được ảnh", error.message, true);
-    } finally {
-      button.disabled = false;
-    }
-  });
-
   const initialView = location.hash.slice(1);
   activateView(pageNames[initialView] ? initialView : "search", false);
-  renderStats(state.stats);
   refreshDashboard(false);
 })();

@@ -37,11 +37,11 @@ def test_image_vector_transaction_and_backup(app_config, tmp_path):
         db.execute("""CREATE TRIGGER reject_gabor BEFORE INSERT ON features
                        WHEN NEW.feature_type='GABOR' BEGIN SELECT RAISE(ABORT,'simulated write error'); END""")
     with pytest.raises(sqlite3.IntegrityError, match='simulated write error'):
-        repo.insert_with_vectors('source.png', 'mask.png', 'cat', 'dataset', 'approved', rows_for(bundle), bundle)
+        repo.insert_with_vectors('source.png', 'mask.png', 'cat', 'approved', rows_for(bundle), bundle)
     assert repo.dataset_integrity()['image_count'] == repo.dataset_integrity()['vector_count'] == 0
     with repo.connect() as db, db:
         db.execute('DROP TRIGGER reject_gabor')
-    image_id = repo.insert_with_vectors('source.png', 'mask.png', 'cat', 'dataset', 'approved', rows_for(bundle), bundle)
+    image_id = repo.insert_with_vectors('source.png', 'mask.png', 'cat', 'approved', rows_for(bundle), bundle)
     backup = tmp_path / 'saved.db'
     repo.backup_to(backup)
     with Repository(replace(app_config, db_path=backup)).connect() as db:
@@ -105,9 +105,9 @@ def test_blob_store_converts_to_visible_json_without_changing_values_or_catalog(
                 vector_data BLOB NOT NULL,
                 PRIMARY KEY (image_id, feature_type)
             ) WITHOUT ROWID;
-            INSERT INTO images(image_id, source_path, cutout_path, source_kind, status)
-            VALUES (1, 'source.png', 'cutout.png', 'dataset', 'approved'),
-                   (2, 'pending.png', NULL, 'dataset', 'pending');
+            INSERT INTO images(image_id, source_path, cutout_path, status)
+            VALUES (1, 'source.png', 'cutout.png', 'approved'),
+                   (2, 'pending.png', NULL, 'pending');
         """)
         db.execute("INSERT INTO features VALUES (1, 'HOG', ?)", (values.tobytes(),))
 
@@ -120,6 +120,38 @@ def test_blob_store_converts_to_visible_json_without_changing_values_or_catalog(
         assert [row[0] for row in db.execute('SELECT status FROM images ORDER BY image_id')] == ['approved', 'pending']
     with closing(sqlite3.connect(backup)) as old:
         assert old.execute('SELECT vector_data FROM features').fetchone()[0] == values.tobytes()
+
+
+def test_origin_column_removal_preserves_ids_vectors_history_and_model(app_config):
+    repo = Repository(app_config)
+    repo.create_schema()
+    with closing(sqlite3.connect(app_config.db_path)) as old, old:
+        old.execute("ALTER TABLE images ADD COLUMN source_kind TEXT NOT NULL DEFAULT 'dataset' "
+                    "CHECK (source_kind IN ('dataset','upload'))")
+        old.executemany('INSERT INTO images VALUES (?,?,?,?,?,?)', [
+            (11, 'cat', 'one.png', 'one-mask.png', 'approved', 'dataset'),
+            (29, 'fox', 'two.png', 'two-mask.png', 'pending', 'upload'),
+        ])
+        old.executemany('INSERT INTO features VALUES (?,?,?)', [
+            (11, kind, '[0.5,-0.0]') for kind in ('HOG', 'SPATIAL_HSV', 'ROOTSIFT_VLAD', 'GABOR')])
+        old.execute('INSERT INTO search_history VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                    (7, '2026-01-02 00:00:00', 12.5, 11, .9, 11, .8, 11, .7, 11, .6, 11, .5))
+        old.execute('PRAGMA application_id=112233')
+        before = {table: old.execute(f'SELECT * FROM {table}').fetchall()
+                  for table in ('features', 'search_history')}
+    backup = repo.create_schema()
+    assert backup.is_file() and repo.create_schema() is None
+    with repo.connect() as db:
+        assert {row['name'] for row in db.execute('PRAGMA table_info(images)')} == {
+            'image_id', 'species_name', 'source_path', 'cutout_path', 'status'}
+        assert [tuple(row) for row in db.execute('SELECT * FROM images ORDER BY image_id')] == [
+            (11, 'cat', 'one.png', 'one-mask.png', 'approved'),
+            (29, 'fox', 'two.png', 'two-mask.png', 'pending')]
+        for table, rows in before.items():
+            assert [tuple(row) for row in db.execute(f'SELECT * FROM {table}')] == rows
+        assert db.execute('PRAGMA application_id').fetchone()[0] == 112233
+    with closing(sqlite3.connect(backup)) as old:
+        assert 'source_kind' in {row[1] for row in old.execute('PRAGMA table_info(images)')}
 
 
 def test_conversion_keeps_vectors_and_unprocessed_sources(app_config):
@@ -143,7 +175,7 @@ def test_catalog_migration_only_removes_unreferenced_archived_sources(app_config
     repo = Repository(app_config)
     repo.create_schema()
     with repo.connect() as db, db:
-        db.executemany("INSERT INTO images(image_id, source_path, cutout_path, source_kind) VALUES (?,?,?,'dataset')", [
+        db.executemany("INSERT INTO images(image_id, source_path, cutout_path) VALUES (?,?,?)", [
             (1, 'old.png', 'background_removed-test/old.png.png'),
             (2, 'gallery.png', 'background_removed/gallery.png.png'),
             (3, 'used.png', 'background_removed-test/used.png.png'),
@@ -177,7 +209,7 @@ def test_model_identity_and_soft_delete_invalidate_gallery(app_config, monkeypat
     repo = Repository(app_config)
     repo.create_schema()
     original = fixture_bundle(app_config)
-    image_id = repo.insert_with_vectors('source.png', 'mask.png', 'cat', 'dataset', 'approved',
+    image_id = repo.insert_with_vectors('source.png', 'mask.png', 'cat', 'approved',
                                         rows_for(original), original)
     before = repo.gallery_fingerprint(original)
     repo.set_statuses([(image_id, 'approved', 'removed')])

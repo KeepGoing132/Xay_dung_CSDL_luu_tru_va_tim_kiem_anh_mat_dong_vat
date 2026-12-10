@@ -9,6 +9,7 @@ from collections import Counter
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from backend.common.config import AppConfig
+from backend.storage.repository import Repository
 
 
 # Đọc file CSV log thành danh sách dict theo tên cột.
@@ -36,14 +37,12 @@ def check(config) -> list[str]:
     root = config.data_root / "dataset512-left"
     data_root = config.data_root
     disk = {str(p.relative_to(data_root)).replace("\\", "/") for p in (root / "images512").glob("*/*.png")}
-    # Ảnh chép thêm vào thư mục gốc rồi nhập qua "Quản lý gallery" được ghi ở manifest bổ sung;
-    # chúng không thuộc bộ dữ liệu đã tuyển chọn nên không kiểm theo các log của bộ gốc.
-    additions = config.additions_manifest_path
-    if additions.is_file():
-        disk -= {row["scanned_from"] for row in load(additions) if row.get("scanned_from")}
-
-    manifest = load(root / "manifest.csv")
+    manifest = load(config.source_manifest_path)
     man_paths = [row["data_relative_path"] for row in manifest]
+    # Ảnh bổ sung đã nhập được theo dõi trong SQLite, ngoài hồ sơ bộ nguồn.
+    if config.db_path.is_file():
+        registered = {row['source_path'] for row in Repository(config).audit_image_records()}
+        disk -= registered - set(man_paths)
     for path in man_paths:
         if path not in disk:
             problems.append(f"manifest row without file: {path}")
@@ -88,14 +87,7 @@ def check(config) -> list[str]:
         if count < minimums.get(species, 0):
             problems.append(f"species below minimum: {species} {count} < {minimums[species]}")
 
-    runtime = load(config.source_manifest_path)
-    runtime_paths = {row["relative_path"] for row in runtime}
-    if runtime_paths != disk:
-        problems.append(
-            f"runtime manifest differs: only runtime {len(runtime_paths - disk)}, only disk {len(disk - runtime_paths)}"
-        )
-
-    page = (root / "ATTRIBUTION.html").read_text(encoding="utf-8")
+    page = (config.source_manifest_path.parent / "ATTRIBUTION.html").read_text(encoding="utf-8")
     page_paths = {f"dataset512-left/{src}" for src in re.findall(r'<img loading="lazy" src="([^"]+)"', page)}
     if page_paths != disk:
         problems.append(

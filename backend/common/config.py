@@ -18,8 +18,6 @@ OFFICIAL_QUERY_PIPELINE = "birefnet-dml-white-512-v2"
 OFFICIAL_MODEL_RUNTIME = "1.24.4"
 OFFICIAL_REMBG_VERSION = "2.0.67"
 FEATURE_KEYS = ("hog", "spatial_hsv", "rootsift_vlad", "gabor")
-# Ảnh thêm từ giao diện: group_id bắt đầu bằng tiền tố này để phân biệt với gallery gốc.
-UPLOAD_GROUP_PREFIX = "upload:"
 # Ghi chú đánh dấu ảnh bị xóa mềm khỏi gallery qua giao diện (có thể khôi phục).
 REMOVED_REVIEW_NOTE = "Đã xóa khỏi gallery qua giao diện"
 FEATURE_LABELS = {
@@ -31,10 +29,9 @@ FEATURE_LABELS = {
 DEFAULT_WEIGHTS = {"hog": 8/17, "spatial_hsv": 3/17, "rootsift_vlad": 4/17, "gabor": 2/17}
 CODEBOOK_SETTINGS = {"clusters": 32, "seed": 20261020, "iterations": 25, "sample_cap": 300000,
                      "image_cap": 250, "minimum_samples": 512}
-PROFILE_SETTINGS = {BUNDLE_NAME: (PREPROCESS_VERSION, 512, "foreground4.db", "foreground4_manifest.csv", True)}
+PROFILE_SETTINGS = {BUNDLE_NAME: (PREPROCESS_VERSION, 512, "foreground4.db")}
 for _profile, _components in PCA_PROFILES.items():
-    PROFILE_SETTINGS[_profile] = (PREPROCESS_VERSION, 512, f"foreground4_hogpca{_components}.db",
-                                   f"foreground4_hogpca{_components}_manifest.csv", True)
+    PROFILE_SETTINGS[_profile] = (PREPROCESS_VERSION, 512, f"foreground4_hogpca{_components}.db")
 if OFFICIAL_BUNDLE_NAME not in PROFILE_SETTINGS:
     raise ValueError(f"Unsupported CBIR_PROFILE: {OFFICIAL_BUNDLE_NAME}")
 SEGMENTATION_BACKGROUND = {
@@ -215,20 +212,12 @@ class AppConfig:
         return cls(root, root / "data", root / "data" / PROFILE_SETTINGS[profile][2],
                    root / "database/schema.sql", bundle_name=profile)
 
-    # Suy ra đường dẫn file manifest chuẩn của bundle hiện hành trong thư mục data.
-    @property
-    def default_manifest_path(self):
-        return self.data_root / "manifests" / PROFILE_SETTINGS[self.bundle_name][3]
-
-    # Suy ra đường dẫn manifest nguồn (sources) từ manifest mặc định.
+    # Hồ sơ nguồn dùng chung: nhận bản trong data hoặc kho hồ sơ ngoài project.
     @property
     def source_manifest_path(self):
-        return self.default_manifest_path.with_name(self.default_manifest_path.name.replace('_manifest.csv', '_sources.csv'))
-
-    # Suy ra đường dẫn manifest ảnh bổ sung (additions) từ manifest mặc định.
-    @property
-    def additions_manifest_path(self):
-        return self.default_manifest_path.with_name(self.default_manifest_path.name.replace('_manifest.csv', '_additions.csv'))
+        local = self.data_root / 'dataset512-left' / 'manifest.csv'
+        external = self.external_root / 'dataset-audit' / 'dataset512-left' / 'manifest.csv'
+        return external if not local.is_file() and external.is_file() else local
 
     # Số thành phần PCA của profile HOG-PCA, None nếu không nén.
     @property
@@ -289,10 +278,9 @@ class AppConfig:
             raise ValueError(f"Unsupported configuration: {profile}")
         return replace(self, bundle_name=profile, db_path=self.data_root / PROFILE_SETTINGS[profile][2])
 
-    # Tạo sẵn thư mục data và manifests nếu chưa tồn tại.
+    # Tạo thư mục dữ liệu; không tạo thư mục CSV hoặc nhật ký phụ.
     def ensure_runtime_dirs(self):
-        for path in (self.data_root, self.data_root / "manifests"):
-            path.mkdir(parents=True, exist_ok=True)
+        self.data_root.mkdir(parents=True, exist_ok=True)
 
     # Phân giải đường dẫn tương đối trong data root, chặn thoát khỏi thư mục gốc.
     def resolve_data_path(self, relative_path: str) -> Path:

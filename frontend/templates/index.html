@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="FaunaFind — hệ thống truy hồi ảnh khuôn mặt động vật theo nội dung thị giác.">
   <title>FaunaFind · Visual Search Lab</title>
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', path='/favicon.svg') }}">
   {% set asset_versions = asset_versions | default({'app.css': 'motion-1', 'motion.css': 'motion-1', 'motion.js': 'motion-1', 'app.js': 'motion-1'}) %}
   <link rel="preload" href="{{ url_for('static', path='/fonts/BeVietnamPro-Regular.ttf') }}" as="font" type="font/ttf" crossorigin>
   <link rel="preload" href="{{ url_for('static', path='/fonts/BeVietnamPro-SemiBold.ttf') }}" as="font" type="font/ttf" crossorigin>
@@ -51,23 +52,11 @@
         <button class="nav-item is-active" type="button" data-view="search" aria-current="page">
           <svg><use href="#i-search"/></svg><span>Tìm kiếm</span>
         </button>
-        <button class="nav-item" type="button" data-view="dataset">
-          <svg><use href="#i-database"/></svg><span>Dữ liệu</span><span class="nav-count">{{ stats.approved_gallery }}</span>
-        </button>
-        <button class="nav-item" type="button" data-view="processing">
-          <svg><use href="#i-image"/></svg><span>Xử lý ảnh</span>
-        </button>
-        <button class="nav-item" type="button" data-view="normalize">
-          <svg><use href="#i-spark"/></svg><span>Chuẩn hóa ảnh</span>
-        </button>
         <button class="nav-item" type="button" data-view="gallery">
           <svg><use href="#i-grid"/></svg><span>Quản lý gallery</span>
         </button>
         <button class="nav-item" type="button" data-view="history">
           <svg><use href="#i-history"/></svg><span>Lịch sử</span>
-        </button>
-        <button class="nav-item" type="button" data-view="method">
-          <svg><use href="#i-flask"/></svg><span>Phương pháp</span>
         </button>
       </nav>
 
@@ -202,28 +191,33 @@
         </div>
       </section>
 
-      <section class="view" id="view-dataset" aria-labelledby="dataset-title">
-        <div class="section-header"><div><p class="eyebrow"><span></span>Dataset health</p><h1 id="dataset-title">Bộ dữ liệu vận hành</h1><p>Ảnh, cấu hình đặc trưng và mức độ sẵn sàng của gallery đang dùng.</p></div><span class="health-badge" id="health-badge"><svg><use href="#i-check"/></svg>Đạt ngưỡng nghiệm thu</span></div>
-        <div class="stats-grid" id="stats-grid"></div><div id="gallery-issues" class="warning-list"></div>
-        <div class="dataset-grid">
-          <section class="panel chart-panel"><div class="panel-heading"><div><span class="step-number">A</span><div><h2>Phân bố gallery</h2><p>Số ảnh đã duyệt theo từng loài</p></div></div></div><div id="species-chart" class="species-chart"></div></section>
-          <section class="panel config-panel"><div class="panel-heading"><div><span class="step-number">B</span><div><h2>Cấu hình bất biến</h2><p>Vector đang dùng để so sánh</p></div></div></div><div id="config-list"></div></section>
-        </div>
-      </section>
-
-      <section class="view" id="view-processing" aria-labelledby="processing-title">
-        <div class="section-header"><div><p class="eyebrow"><span></span>Ảnh 512×512</p><h1 id="processing-title">Tách nền và lưu đặc trưng</h1><p>Dùng model hiện có, giữ ảnh nguồn và lưu PNG trong suốt vào thư mục riêng.</p></div></div>
-        <section class="panel processing-panel">
+      <section class="view" id="view-gallery" aria-labelledby="gallery-title">
+        <div class="section-header"><div><p class="eyebrow"><span></span>Gallery</p><h1 id="gallery-title">Quản lý ảnh gallery</h1><p>Thêm ảnh mới, duyệt mask và xóa hoặc khôi phục ảnh ngay trên giao diện. Ảnh mới dùng lại PCA, codebook và trọng số đã đóng băng nên không cần học lại.</p></div></div>
+        <section class="panel processing-panel gallery-scan-panel">
+          <div class="panel-heading"><div><div><h2>Ảnh mới trong thư mục gốc</h2><p>Chép ảnh vào <code id="gallery-scan-folder">data/dataset512-left/images512</code>/&lt;loài&gt;/. Hệ thống tự quét và lấy tên loài từ tên thư mục con.</p></div></div></div>
+          <div class="review-toolbar gallery-scan-toolbar">
+            <label><input id="gallery-scan-select" type="checkbox"> Chọn tất cả ảnh mới</label>
+            <button class="search-button gallery-scan-import" id="gallery-scan-import" type="button" disabled>
+              <span class="button-label"><svg><use href="#i-upload"/></svg>Nhập ảnh đã chọn</span>
+              <span class="button-loading"><i></i><span id="gallery-scan-progress">Đang nhập…</span></span>
+            </button>
+            <span id="gallery-scan-summary" class="gallery-scan-summary">Chưa quét</span>
+          </div>
+          <div id="gallery-scan-errors" class="warning-list"></div>
+          <div id="gallery-scan-grid" class="mask-review-grid gallery-scan-grid"></div>
+        </section>
+        <details class="panel processing-panel gallery-batch-panel" id="gallery-batch">
+          <summary>Xử lý hàng loạt</summary>
           <div class="processing-controls">
-            <label for="processing-scope">Phạm vi tách nền <select id="processing-scope"><option value="">Toàn bộ ảnh nguồn</option><option value="5">Thử 5 ảnh</option></select></label>
+            <label for="processing-scope">Phạm vi xử lý <select id="processing-scope"><option value="">Toàn bộ ảnh nguồn</option><option value="5">Thử 5 ảnh</option></select></label>
             <div class="processing-actions">
-              <button class="secondary-button" data-processing-action="remove_background" type="button">1. Tách nền</button>
-              <button class="secondary-button" data-processing-action="extract_features" type="button">2. Trích đặc trưng và lưu CSDL</button>
-              <button class="secondary-button" data-processing-action="pipeline" type="button">Chạy cả hai bước</button>
+              <button class="secondary-button" data-processing-action="remove_background" type="button" disabled>Tách nền</button>
+              <button class="secondary-button" data-processing-action="extract_features" type="button" disabled>Trích đặc trưng</button>
+              <button class="secondary-button" data-processing-action="pipeline" type="button" disabled>Chạy cả hai bước</button>
               <button class="secondary-button" id="processing-cancel" type="button" disabled>Dừng tác vụ</button>
             </div>
           </div>
-          <p class="form-hint">Bước 2 tự chuẩn bị PCA, codebook VLAD và thang khoảng cách nếu chưa có; tham số hợp lệ được dùng lại. Lần đầu học PCA512 cần ít nhất 513 ảnh gallery đã tách nền và có thể mất nhiều thời gian. Sau khi lưu đặc trưng, xem mask bên dưới và duyệt ảnh đạt để dùng tìm kiếm.</p>
+          <p class="form-hint">Bước 2 tự chuẩn bị PCA, codebook VLAD và thang khoảng cách nếu chưa có; tham số hợp lệ được dùng lại. Lần đầu học PCA512 cần ít nhất 513 ảnh gallery đã tách nền và có thể mất nhiều thời gian. Sau khi lưu đặc trưng, mở tab Chờ duyệt để kiểm tra và duyệt ảnh.</p>
           <div id="processing-summary" class="processing-summary" aria-label="Trạng thái bộ ảnh" aria-live="polite">
             <div class="processing-stat"><span>Đã tách nền</span><strong id="processing-cutout-count">—</strong><small id="processing-source-count">Đang tải trạng thái</small></div>
             <div class="processing-stat"><span>Đã lưu đặc trưng</span><strong id="processing-imported-count">—</strong><small>Ảnh gallery trong CSDL</small></div>
@@ -246,106 +240,7 @@
               <pre id="processing-notice-message"></pre>
             </div>
           </div>
-        </section>
-        <div class="review-toolbar">
-          <label><input id="review-ready-only" type="checkbox" checked> Chỉ ảnh đã tách nền</label>
-          <label><input id="review-select-page" type="checkbox"> Chọn các ảnh đã nhập trên trang</label>
-          <button class="secondary-button" id="review-approve" type="button">Dùng ảnh đã chọn</button>
-          <button class="secondary-button" id="review-reject" type="button">Loại ảnh đã chọn</button>
-          <button class="secondary-button" id="review-prev" type="button">Trang trước</button>
-          <span id="review-page"></span><button class="secondary-button" id="review-next" type="button">Trang sau</button>
-        </div>
-        <div id="mask-review-grid" class="mask-review-grid"></div>
-      </section>
-
-      <section class="view" id="view-normalize" aria-labelledby="normalize-title">
-        <div class="section-header"><div><p class="eyebrow"><span></span>Pipeline chuẩn hóa</p><h1 id="normalize-title">Chuẩn hóa ảnh từng bước</h1><p>Mọi ảnh, gallery hay truy vấn, đều đi qua cùng một pipeline trước khi trích đặc trưng. Tải ảnh lên, chọn vùng mặt và xem kết quả của từng bước.</p></div></div>
-        <div class="normalize-workspace">
-          <form class="query-panel panel" id="norm-form">
-            <div class="panel-heading"><div><span class="step-number">01</span><div><h2>Ảnh đầu vào</h2><p>JPG, PNG hoặc WebP · tối đa 20 MB</p></div></div></div>
-            <label class="upload-zone" id="norm-upload" for="norm-input">
-              <input id="norm-input" type="file" accept="image/jpeg,image/png,image/webp">
-              <span class="upload-icon"><svg><use href="#i-upload"/></svg></span>
-              <strong>Thả ảnh vào đây</strong>
-              <span>hoặc <u>chọn từ máy tính</u></span>
-            </label>
-            <div class="image-preview is-hidden" id="norm-preview-wrap">
-              <img id="norm-preview" alt="Ảnh cần chuẩn hóa">
-              <div class="crop-frame is-hidden" id="norm-crop-frame" aria-hidden="true"></div>
-              <span class="image-meta" id="norm-meta"></span>
-            </div>
-            <div class="control-section">
-              <label class="toggle-row"><span><strong>Tự chọn vùng cắt vuông</strong><small>Tắt: cắt hình vuông lớn nhất ở giữa ảnh</small></span><input id="norm-use-crop" type="checkbox"><i></i></label>
-              <div class="crop-controls is-disabled" id="norm-crop-controls">
-                <label>X <output id="norm-crop-x-output">0</output><input id="norm-crop-x" type="range" min="0" value="0"></label>
-                <label>Y <output id="norm-crop-y-output">0</output><input id="norm-crop-y" type="range" min="0" value="0"></label>
-                <label>Kích thước <output id="norm-crop-size-output">—</output><input id="norm-crop-size" type="range" min="1" value="1"></label>
-              </div>
-            </div>
-            <button class="search-button" id="norm-run" type="submit" disabled>
-              <span class="button-label"><svg><use href="#i-spark"/></svg>Chạy pipeline chuẩn hóa</span>
-              <span class="button-loading"><i></i>Đang chuẩn hóa và tách nền…</span>
-            </button>
-            <div class="control-section norm-save is-hidden" id="norm-save">
-              <label class="norm-species" for="norm-species">Thêm ảnh đã chuẩn hóa vào gallery
-                <input id="norm-species" list="gallery-species-list" autocomplete="off" maxlength="40" placeholder="Tên loài">
-              </label>
-              <button class="secondary-button" id="norm-add" type="button"><svg><use href="#i-upload"/></svg>Thêm vào gallery với vùng cắt này</button>
-              <p class="form-hint"><svg><use href="#i-info"/></svg><span>Ảnh vào tab Chờ duyệt ở trang Quản lý gallery, duyệt xong mới được tìm kiếm.</span></p>
-            </div>
-          </form>
-          <section class="panel norm-result" aria-live="polite">
-            <div class="panel-heading"><div><span class="step-number">02</span><div><h2>Kết quả từng bước</h2><p id="norm-summary">Chưa chạy pipeline</p></div></div></div>
-            <div class="norm-steps" id="norm-steps">
-              <div class="pipeline"><span>EXIF</span><i></i><span>Cắt vuông</span><i></i><span>RGB 512</span><i></i><span>Tách nền</span><i></i><span>Mặt nạ</span><i></i><span>Nền trắng</span></div>
-            </div>
-          </section>
-        </div>
-      </section>
-
-      <section class="view" id="view-gallery" aria-labelledby="gallery-title">
-        <div class="section-header"><div><p class="eyebrow"><span></span>Gallery</p><h1 id="gallery-title">Quản lý ảnh gallery</h1><p>Thêm ảnh mới, duyệt mask và xóa hoặc khôi phục ảnh ngay trên giao diện. Ảnh mới dùng lại PCA, codebook và trọng số đã đóng băng nên không cần học lại.</p></div></div>
-        <section class="panel processing-panel gallery-add-panel">
-          <div class="panel-heading"><div><span class="step-number">01</span><div><h2>Thêm ảnh vào gallery</h2><p>JPG, PNG hoặc WebP · tối đa 20 MB mỗi ảnh · ảnh được cắt vuông ở giữa và đưa về 512×512</p></div></div></div>
-          <div class="gallery-add-grid">
-            <label class="upload-zone gallery-drop" id="gallery-drop" for="gallery-files">
-              <input id="gallery-files" type="file" accept="image/jpeg,image/png,image/webp" multiple>
-              <span class="upload-icon"><svg><use href="#i-upload"/></svg></span>
-              <strong>Thả ảnh hoặc thư mục vào đây</strong>
-              <span>hoặc <u>chọn ảnh từ máy tính</u></span>
-              <small id="gallery-selection">Chưa chọn ảnh nào</small>
-            </label>
-            <div class="gallery-add-form">
-              <label for="gallery-species">Loài của các ảnh
-                <input id="gallery-species" list="gallery-species-list" autocomplete="off" maxlength="40" placeholder="Chọn hoặc gõ tên loài mới">
-                <datalist id="gallery-species-list"></datalist>
-              </label>
-              <label class="secondary-button gallery-folder-button" for="gallery-folder"><svg><use href="#i-database"/></svg>Chọn cả thư mục
-                <input id="gallery-folder" type="file" webkitdirectory multiple hidden>
-              </label>
-              <button class="search-button" id="gallery-add-button" type="button" disabled>
-                <span class="button-label"><svg><use href="#i-upload"/></svg>Thêm vào gallery</span>
-                <span class="button-loading"><i></i><span id="gallery-add-progress">Đang tách nền và trích đặc trưng…</span></span>
-              </button>
-              <p class="form-hint"><svg><use href="#i-info"/></svg><span>Ảnh mới ở trạng thái <b>chờ duyệt</b>. Xem mask tách nền ở tab "Chờ duyệt" rồi bấm "Dùng ảnh đã chọn" để đưa vào tìm kiếm.</span></p>
-            </div>
-          </div>
-          <div id="gallery-add-errors" class="warning-list"></div>
-        </section>
-        <section class="panel processing-panel gallery-scan-panel">
-          <div class="panel-heading"><div><span class="step-number">02</span><div><h2>Ảnh mới trong thư mục gốc</h2><p>Chép ảnh vào <code id="gallery-scan-folder">thư mục ảnh gốc</code>/&lt;loài&gt;/ rồi bấm Quét. Tên thư mục con được dùng làm tên loài.</p></div></div>
-            <button class="secondary-button" id="gallery-scan-button" type="button"><svg><use href="#i-search"/></svg>Quét thư mục</button></div>
-          <div class="review-toolbar gallery-scan-toolbar">
-            <label><input id="gallery-scan-select" type="checkbox"> Chọn tất cả ảnh mới</label>
-            <button class="search-button gallery-scan-import" id="gallery-scan-import" type="button" disabled>
-              <span class="button-label"><svg><use href="#i-upload"/></svg>Nhập ảnh đã chọn</span>
-              <span class="button-loading"><i></i><span id="gallery-scan-progress">Đang nhập…</span></span>
-            </button>
-            <span id="gallery-scan-summary" class="gallery-scan-summary">Chưa quét</span>
-          </div>
-          <div id="gallery-scan-errors" class="warning-list"></div>
-          <div id="gallery-scan-grid" class="mask-review-grid gallery-scan-grid"></div>
-        </section>
+        </details>
         <div class="gallery-tabs" role="tablist" aria-label="Lọc ảnh gallery">
           <button type="button" role="tab" class="gallery-tab is-active" data-gallery-view="active">Đang dùng <span data-count="active">—</span></button>
           <button type="button" role="tab" class="gallery-tab" data-gallery-view="pending">Chờ duyệt <span data-count="pending">—</span></button>
@@ -359,7 +254,9 @@
           <button class="secondary-button danger-button" data-gallery-action="remove" type="button">Xóa khỏi gallery</button>
           <button class="secondary-button is-hidden" data-gallery-action="restore" type="button">Khôi phục</button>
           <button class="secondary-button" id="gallery-prev" type="button">Trang trước</button>
-          <span id="gallery-page"></span><button class="secondary-button" id="gallery-next" type="button">Trang sau</button>
+          <label>Trang <select id="gallery-page-select" disabled><option value="0">—</option></select></label>
+          <span id="gallery-page" aria-live="polite"></span>
+          <button class="secondary-button" id="gallery-next" type="button">Trang sau</button>
         </div>
         <div id="gallery-grid" class="mask-review-grid"></div>
       </section>
@@ -372,12 +269,6 @@
         </div>
       </section>
 
-      <section class="view" id="view-method" aria-labelledby="method-title">
-        <div class="section-header"><div><p class="eyebrow"><span></span>Transparent by design</p><h1 id="method-title">Phương pháp truy hồi</h1><p>Một pipeline có thể giải thích, tái lập và kiểm chứng bằng dữ liệu thật.</p></div><code class="method-code">sort = (-score, image_id)</code></div>
-        <div class="method-flow" aria-label="Luồng xử lý"><article><span>01</span><svg><use href="#i-image"/></svg><h2>Tách nền</h2><p>Sửa EXIF, crop vuông, RGB 512×512 → BiRefNet-general-lite → ghép nền trắng; dataset và query dùng cùng thuật toán.</p></article><i></i><article><span>02</span><svg><use href="#i-flask"/></svg><h2>Trích đặc trưng</h2><p>Tạo {{ feature_info | length }} vector, tổng {{ total_dimensions }} chiều cùng cấu hình.</p></article><i></i><article><span>03</span><svg><use href="#i-database"/></svg><h2>Exact scan</h2><p>So sánh với toàn bộ gallery approved + active.</p></article><i></i><article><span>04</span><svg><use href="#i-search"/></svg><h2>Xếp hạng</h2><p>Cộng điểm có trọng số và lấy 5 ID duy nhất.</p></article></div>
-        <div class="method-cards">{% for feature in feature_info %}<article class="method-card color-{{ feature.key }}"><span>{{ feature.label }}</span><strong>{{ feature.dimension }}</strong><h2>{{ feature.description }}</h2><p>Một điểm thành phần riêng, kết hợp bằng trọng số đã chuẩn hóa. Có thể đặt trọng số 0 để so sánh các phương pháp.</p></article>{% endfor %}</div>
-        <aside class="method-note"><svg><use href="#i-info"/></svg><div><strong>Điểm tương đồng không phải xác suất.</strong><p>Hệ thống không dự đoán nhãn query và không lọc ứng viên theo loài trước khi xếp hạng. Nhãn chỉ được hiển thị để tham khảo và đánh giá.</p></div></aside>
-      </section>
     </main>
   </div>
 

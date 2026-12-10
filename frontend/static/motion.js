@@ -37,8 +37,8 @@
 
   // Gán độ trễ tăng dần cho các cột biểu đồ rồi bật hiệu ứng.
   function animateCharts(root) {
-    root.querySelectorAll(".contribution-chart, .species-chart, #hsv-chart").forEach((chart) => {
-      chart.querySelectorAll(".stack-bar, .hsv-bin, .species-bar i").forEach((bar, index) => {
+    root.querySelectorAll(".contribution-chart, #hsv-chart").forEach((chart) => {
+      chart.querySelectorAll(".stack-bar, .hsv-bin").forEach((bar, index) => {
         bar.style.setProperty("--bar-delay", `${index * 65}ms`);
       });
       chart.classList.add("chart-animate");
@@ -56,13 +56,13 @@
 
   // Gắn hiệu ứng xuất hiện dần cho các khối trong vùng chỉ định.
   function reveal(root = document) {
-    const selector = ".page-intro > div, .section-header, .panel, .stat-card, .result-card, .method-flow, .method-card, .method-note, .mask-review-card, .config-item, .metric, .analysis-card, .feature-details, .history-item";
+    const selector = ".page-intro > div, .section-header, .panel, .result-card, .mask-review-card, .metric, .analysis-card, .feature-details, .history-item";
     root.querySelectorAll(selector).forEach((element, index) => {
       if (registered.has(element)) return;
       registered.add(element);
       element.style.setProperty("--reveal-delay", `${Math.min(index % 7, 5) * 60}ms`);
       element.classList.add("motion-reveal");
-      if (element.matches(".result-card, .stat-card, .method-card, .mask-review-card")) {
+      if (element.matches(".result-card, .mask-review-card")) {
         element.dataset.motionTilt = "";
       }
       if (observer) observer.observe(element);

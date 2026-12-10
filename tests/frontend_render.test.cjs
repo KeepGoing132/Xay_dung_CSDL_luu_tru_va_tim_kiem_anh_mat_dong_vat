@@ -21,7 +21,6 @@ const sandbox = {
 };
 vm.createContext(sandbox);
 vm.runInContext(source.slice(source.indexOf('  function renderSearchResults('), source.indexOf('  function renderVladChart(')), sandbox);
-vm.runInContext(source.slice(source.indexOf('  function renderStats('), source.indexOf('  function renderHistory(')), sandbox);
 const data = {
   query_id: 4, candidate_count: 500,
   timings: {preprocess_ms: 1, extract_ms: 2, rank_ms: 3, processing_ms: 6, segmentation_ms: 0, preview_ms: 4, request_ms: 11},
@@ -47,11 +46,4 @@ data.query.dimensions = {hog: 512, spatial_hsv: 512, rootsift_vlad: 4096, gabor:
 sandbox.renderSearchResults(data);
 assert.equal(node('#feature-spatial-prior').src, 'prior-map');
 assert.equal(node('#hog-caption').textContent, 'HOG hai mức; PCA còn 512 chiều');
-sandbox.renderStats({total_images: 6, approved_gallery: 5, valid_candidates: 4, validation: 1, test: 0, split_totals: {gallery: 5, validation: 1, test: 0}, dataset_splits: {gallery: 5, validation: 1, test: 2},
-  searches: 0, acceptance_ready: false, by_species: [], configs: [],
-  rejected_candidates: [{image_id: 3, cutout_path: '<broken.png>', reason: 'INVALID_IMAGE'}]});
-assert.match(node('#stats-grid').innerHTML, /Gallery hợp lệ/);
-assert.match(node('#gallery-issues').innerHTML, /Ảnh #3/);
-assert.match(node('#gallery-issues').innerHTML, /&lt;broken.png&gt;/);
-assert.equal(node('.nav-count').textContent, 4);
-console.log('Frontend: four descriptors, two vector previews, timings, health and escaping passed');
+console.log('Frontend: descriptor previews, timings and escaping passed');

@@ -7,16 +7,15 @@ import json
 from pathlib import Path
 
 from ..common.config import PROFILE_SETTINGS
+from ..common.dataset import read_source_rows
 from ..core.cutouts import validate_cutout
 from .ingestion import IngestionService, extract_import_features
 from ..storage.repository import Repository
 
 # Dựng manifest mask từ manifest nguồn, kiểm tra cutout; trả fields, rows, thiếu.
 def build_manifest(config, source_manifest, cutouts_dir, allow_partial=False, reviewed=False, limit=None, *, source_splits=None):
-    with source_manifest.open(encoding="utf-8-sig", newline="") as stream:
-        reader = csv.DictReader(stream)
-        fields = reader.fieldnames
-        sources = list(reader)
+    sources = read_source_rows(config, source_manifest)
+    fields = list(sources[0]) if sources else []
     if source_splits is not None:
         sources = [row for row in sources if row["split"] in source_splits]
     if limit is not None:

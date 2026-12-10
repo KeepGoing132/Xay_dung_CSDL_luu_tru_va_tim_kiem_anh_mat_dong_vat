@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import csv
 from pathlib import Path
 import sys
 
@@ -9,6 +8,8 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from backend.common.config import AppConfig
+from backend.common.dataset import read_source_rows
+from backend.storage.repository import Repository
 
 
 # Tạo các contact sheet JPEG chia lưới ảnh của một split để duyệt trực quan.
@@ -20,9 +21,11 @@ def main() -> None:
     parser.add_argument("--output-dir", type=Path)
     args = parser.parse_args()
     config = AppConfig.default()
-    manifest = args.manifest or config.default_manifest_path
-    with manifest.open("r", encoding="utf-8-sig", newline="") as stream:
-        rows = [row for row in csv.DictReader(stream) if row["split"] == args.split]
+    if args.manifest or args.split != 'gallery':
+        rows = [row for row in read_source_rows(config, args.manifest) if row['split'] == args.split]
+    else:
+        rows = [{'relative_path': row['cutout_path'], 'species_name': row['species_name']}
+                for row in Repository(config).audit_image_records() if row['status'] == 'approved']
     output_dir = args.output_dir or config.data_root / "review" / f"contact-{args.split}"
     output_dir.mkdir(parents=True, exist_ok=True)
     cols = 10

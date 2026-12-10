@@ -90,7 +90,7 @@ class IngestionService:
                     if not source:
                         raise invalid('INVALID_MANIFEST', 'Thiếu đường dẫn ảnh nguồn', path=cutout)
                     self.repository.insert_with_vectors(source, cutout, row['species_name'].strip() or None,
-                                                        'dataset', status, features, bundle)
+                                                        status, features, bundle)
                 created += 1
             except Exception as exc:
                 failed += 1

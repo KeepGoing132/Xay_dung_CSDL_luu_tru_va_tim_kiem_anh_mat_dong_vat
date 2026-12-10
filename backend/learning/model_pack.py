@@ -7,9 +7,8 @@ import tempfile
 
 import numpy as np
 
-from .calibration import calibrated_specs, canonical_hash, fit_calibration
-from .codebook import with_codebook_specs
-from .pca import PCAModel, attach_projection, fit_pca, with_pca_specs
+from .calibration import canonical_hash, fit_calibration
+from .pca import PCAModel, fit_pca
 from ..common.config import CODEBOOK_SETTINGS, feature_specs_for
 from ..common.errors import AppError, invalid
 from ..common.models import BundleConfig, FeatureConfig
@@ -28,14 +27,6 @@ def _bundle(config, specs, projection=None):
                                    projection if key == 'hog' else None)
                 for i, (key, spec) in enumerate(specs.items(), 1)}
     return BundleConfig.from_configs(config.bundle_name, features)
-
-
-def _legacy_bundle(config):
-    specs = feature_specs_for(config.bundle_name, config.preprocess_version)
-    specs = with_codebook_specs(config, specs)
-    specs = with_pca_specs(config, specs)
-    specs = calibrated_specs(config, specs)
-    return attach_projection(config, _bundle(config, specs))
 
 
 def _write_pack(path, bundle):
@@ -124,8 +115,6 @@ def _projection_signature(projection):
 def load_bundle(config):
     path = pack_path(config)
     try:
-        if not path.exists():
-            _write_pack(path, _legacy_bundle(config))
         stat = path.stat()
         return _read_pack(config, path, (stat.st_mtime_ns, stat.st_size))
     except (OSError, ValueError, KeyError, AppError) as exc:
@@ -137,12 +126,6 @@ def prepare_model(config, rows, progress):
     """Fit the frozen model directly from registered source cutouts."""
     if pack_path(config).exists():
         return load_bundle(config)
-    try:
-        return load_bundle(config)
-    except AppError:
-        if pack_path(config).exists():
-            raise
-
     specs = feature_specs_for(config.bundle_name, config.preprocess_version)
     n = len(rows)
     required = max(2, (config.pca_components or 0) + 1)

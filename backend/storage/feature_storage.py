@@ -1,6 +1,5 @@
 """SQLite schema, migration from the previous store, and backups."""
 from contextlib import closing, contextmanager
-import csv
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -8,11 +7,13 @@ import sqlite3
 
 import numpy as np
 
-from ..common.config import FEATURE_KEYS, OFFICIAL_MASK_DIRECTORY, REMOVED_REVIEW_NOTE, UPLOAD_GROUP_PREFIX
+from ..common.config import FEATURE_KEYS, OFFICIAL_MASK_DIRECTORY, REMOVED_REVIEW_NOTE
 from ..common.errors import invalid
+from ..common.dataset import read_source_rows
 
 FEATURE_TYPES = dict(zip(FEATURE_KEYS, ('HOG', 'SPATIAL_HSV', 'ROOTSIFT_VLAD', 'GABOR')))
 TABLES = {'images', 'features', 'search_history'}
+IMAGE_COLUMNS = {'image_id', 'species_name', 'source_path', 'cutout_path', 'status'}
 HISTORY_COLUMNS = tuple(
     f'result_{rank}_{field}' for rank in range(1, 6) for field in ('image_id', 'score')
 )
@@ -47,13 +48,18 @@ def _feature_columns(connection):
     return {row['name']: row['type'] for row in connection.execute('PRAGMA table_info(features)')}
 
 
+def _image_columns(connection):
+    return {row['name'] for row in connection.execute('PRAGMA table_info(images)')}
+
+
 @contextmanager
 def connect(config):
     if not config.db_path.is_file():
         raise invalid('PERSISTENCE_ERROR', 'CSDL chưa được tạo; chạy scripts/init_db.py')
     connection = _open(config.db_path)
     try:
-        if _tables(connection) != TABLES or _feature_columns(connection).get('vector_json') != 'TEXT':
+        if (_tables(connection) != TABLES or _feature_columns(connection).get('vector_json') != 'TEXT'
+                or _image_columns(connection) != IMAGE_COLUMNS):
             raise invalid('PERSISTENCE_ERROR', 'CSDL cần được chuyển đổi; chạy scripts/init_db.py')
         yield connection
     finally:
@@ -71,15 +77,9 @@ def _execute_schema(connection, path):
         raise ValueError('Incomplete schema statement')
 
 
-def _manifest_rows(path):
-    if path.is_file():
-        with path.open(encoding='utf-8-sig', newline='') as stream:
-            yield from csv.DictReader(stream)
-
-
 def _source_catalog(config):
-    """Read the old manifest only when creating or converting the database."""
-    rows = list(_manifest_rows(config.source_manifest_path))
+    """Use dataset provenance or scan sources when creating the database."""
+    rows = read_source_rows(config) if config.source_manifest_path.is_file() else []
     if not rows and config.source_root.is_dir():
         rows = [{'relative_path': config.relative_to_data(path), 'species_name': path.parent.name}
                 for path in sorted(config.source_root.rglob('*'))
@@ -91,7 +91,7 @@ def _source_catalog(config):
         archive = config.archived_cutout_path(path)
         archived = row.get('split') in {'validation', 'test'} or archive.is_file()
         if not archived and not path.is_file():
-            raise ValueError(f'Source image from old manifest is missing: {source}')
+            raise ValueError(f'Source image is missing: {source}')
         suffix = path.relative_to(config.source_root.resolve())
         name = suffix.with_name(suffix.name + '.png')
         mask = (Path('background_removed') / OFFICIAL_MASK_DIRECTORY / name).as_posix()
@@ -100,8 +100,6 @@ def _source_catalog(config):
             continue
         cutout = mask if config.resolve_data_path(mask).is_file() else None
         sources.append((row.get('species_name') or None, source, cutout))
-    for row in _manifest_rows(config.additions_manifest_path):
-        by_mask[row['relative_path']] = row['source_relative_path']
     return by_mask, sources
 
 
@@ -135,12 +133,11 @@ def _copy_old(connection, config, tables, by_mask, bundle):
         source = by_mask.get(cutout)
         if not source:
             raise ValueError(f'Could not recover the source path for {cutout}')
-        kind = 'upload' if row['group_id'].startswith(UPLOAD_GROUP_PREFIX) else 'dataset'
         status = 'removed' if row['review_note'] == REMOVED_REVIEW_NOTE else row['quality_status']
         if status == 'approved' and (not row['active'] or row['split'] != 'gallery'):
             status = 'pending'
-        imported.append((row['image_id'], row['species_name'], source, cutout, status, kind))
-    connection.executemany('INSERT INTO images VALUES (?, ?, ?, ?, ?, ?)', imported)
+        imported.append((row['image_id'], row['species_name'], source, cutout, status))
+    connection.executemany('INSERT INTO images VALUES (?, ?, ?, ?, ?)', imported)
 
     vector_tables = (['image_feature_vectors'] if 'image_feature_vectors' in tables else
                      ['hog_pca_features', 'spatial_hsv_features', 'rootsift_vlad_features', 'gabor_features'])
@@ -180,7 +177,7 @@ def _backup(source, destination):
 
 def _migration_backup(config, label):
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
-    backup = config.data_root / 'backups' / f'{config.db_path.stem}-{label}-{stamp}.db'
+    backup = config.external_root / 'database-backups' / f'{config.db_path.stem}-{label}-{stamp}.db'
     with closing(_open(config.db_path)) as reader:
         _backup(reader, backup)
     return backup
@@ -188,6 +185,7 @@ def _migration_backup(config, label):
 
 def _verify_store(connection):
     if (_tables(connection) != TABLES or _feature_columns(connection).get('vector_json') != 'TEXT'
+            or _image_columns(connection) != IMAGE_COLUMNS
             or connection.execute('PRAGMA foreign_key_check').fetchall()
             or connection.execute('PRAGMA integrity_check').fetchone()[0] != 'ok'):
         raise ValueError('Converted database failed validation')
@@ -214,7 +212,7 @@ def _archived_image_ids(connection):
     result_ids = ', '.join(f'h.result_{rank}_image_id' for rank in range(1, 6))
     return connection.execute(
         "SELECT i.image_id FROM images i "
-        "WHERE i.source_kind='dataset' AND i.status='pending' AND i.cutout_path GLOB 'background_removed-test/*' "
+        "WHERE i.status='pending' AND i.cutout_path GLOB 'background_removed-test/*' "
         "AND NOT EXISTS (SELECT 1 FROM features f WHERE f.image_id=i.image_id) "
         f"AND NOT EXISTS (SELECT 1 FROM search_history h WHERE i.image_id IN ({result_ids}))"
     ).fetchall()
@@ -231,18 +229,23 @@ def initialize(config, load_bundle):
         if tables == TABLES:
             columns = _feature_columns(connection)
             uses_json = columns.get('vector_json') == 'TEXT'
+            has_source_kind = 'source_kind' in _image_columns(connection)
             archived = _archived_image_ids(connection)
-            if uses_json and not archived:
+            if uses_json and not archived and not has_source_kind:
                 return None
             if not uses_json and columns.get('vector_data') != 'BLOB':
                 raise ValueError('Unsupported feature vector format')
-            backup = _migration_backup(config, 'before-gallery-only' if uses_json else 'before-json-vectors')
+            label = ('before-source-kind-removal' if has_source_kind else
+                     'before-gallery-only' if uses_json else 'before-json-vectors')
+            backup = _migration_backup(config, label)
             if not uses_json:
                 _convert_blob_vectors(connection, config.schema_path)
+            if has_source_kind:
+                connection.execute('ALTER TABLE images DROP COLUMN source_kind')
             if archived:
                 connection.executemany('DELETE FROM images WHERE image_id=?', archived)
-                if uses_json:
-                    bump_revision(connection)
+            if archived or has_source_kind:
+                bump_revision(connection)
             _verify_store(connection)
             connection.commit()
             return backup
@@ -272,7 +275,7 @@ def initialize(config, load_bundle):
             if bundle is not None:
                 bind_model(connection, bundle.signature)
         connection.executemany(
-            "INSERT INTO images(species_name,source_path,cutout_path,source_kind) VALUES (?,?,?,'dataset') "
+            "INSERT INTO images(species_name,source_path,cutout_path) VALUES (?,?,?) "
             "ON CONFLICT(source_path) DO NOTHING", sources)
         if tables:
             connection.executemany('DELETE FROM images WHERE image_id=?', _archived_image_ids(connection))

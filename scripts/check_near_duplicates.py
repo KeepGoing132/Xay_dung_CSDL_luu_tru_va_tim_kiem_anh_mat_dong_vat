@@ -9,6 +9,7 @@ from PIL import Image, ImageOps
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from backend.common.config import AppConfig
+from backend.common.dataset import read_source_rows
 
 
 # Tính dHash 256 bit của ảnh: thu nhỏ xám rồi so sánh cặp điểm ảnh kề.
@@ -36,8 +37,7 @@ def main() -> None:
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     config = AppConfig.default()
-    with args.manifest.open("r", encoding="utf-8-sig", newline="") as stream:
-        rows = list(csv.DictReader(stream))
+    rows = read_source_rows(config, args.manifest)
     hashes = [difference_hash(config.resolve_data_path(row["relative_path"])) for row in rows]
     pairs: list[dict[str, str | int]] = []
     for left in range(len(rows)):

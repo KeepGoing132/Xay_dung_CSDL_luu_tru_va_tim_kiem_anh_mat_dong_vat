@@ -11,6 +11,19 @@ import pytest
 from backend.common.config import AppConfig, BUNDLE_NAME
 
 
+def write_test_model(config):
+    """Publish the fixture's frozen parameters explicitly before inference."""
+    from backend.common.config import feature_specs_for
+    from backend.learning.calibration import calibrated_specs
+    from backend.learning.calibration_preparation import descriptor_bundle
+    from backend.learning.codebook import with_codebook_specs
+    from backend.learning.pca import with_pca_specs
+    from backend.learning.model_pack import _write_pack, pack_path
+    specs = with_codebook_specs(config, feature_specs_for(config.bundle_name))
+    specs = calibrated_specs(config, with_pca_specs(config, specs))
+    _write_pack(pack_path(config), descriptor_bundle(config, specs))
+
+
 def pytest_configure(config):
     if config.option.basetemp is None:
         root = Path(__file__).resolve().parents[1] / "tmp" / "pytest-runs"

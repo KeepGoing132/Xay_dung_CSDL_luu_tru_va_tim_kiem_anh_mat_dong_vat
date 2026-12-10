@@ -106,22 +106,20 @@ def report(rows, selection, promoted, *, seed, per_species, source):
     }
 
 
-# Kiểm tra bất biến manifest: trùng đường dẫn, số ảnh test mỗi loài, group vượt split và khớp manifest nguồn.
+# Kiểm tra hồ sơ dataset: trùng đường dẫn, số ảnh test mỗi loài và group vượt split.
 def check(config, *, per_species_range=(MIN_TEST_PER_SPECIES, MAX_TEST_PER_SPECIES)) -> list[str]:
     problems: list[str] = []
-    _, rows = load(config.data_root / "dataset512-left/manifest.csv")
+    _, rows = load(config.source_manifest_path)
     if not rows:
         return ["empty manifest"]
     seen = set()
     groups: dict[str, set[str]] = {}
     test_counts: dict[str, int] = {}
-    by_path = {}
     for row in rows:
         path = row["relative_path"]
         if path in seen:
             problems.append(f"duplicate relative_path: {path}")
         seen.add(path)
-        by_path[path] = row
         if not (config.data_root / row["data_relative_path"]).is_file():
             problems.append(f"manifest row without file: {row['data_relative_path']}")
         if row["split"] not in {"gallery", "test"}:
@@ -141,25 +139,13 @@ def check(config, *, per_species_range=(MIN_TEST_PER_SPECIES, MAX_TEST_PER_SPECI
     approved_gallery = sum(row["quality_status"] == "approved" and row["split"] == "gallery" for row in rows)
     if approved_gallery < 500:
         problems.append(f"approved gallery below acceptance minimum: {approved_gallery}")
-    source = config.source_manifest_path
-    if source.exists():
-        _, runtime = load(source)
-        if {row["relative_path"] for row in runtime} != {row["data_relative_path"] for row in rows}:
-            problems.append("runtime source manifest paths differ from the selected dataset")
-        for row in runtime:
-            portable = by_path.get(row["data_relative_path"])
-            expected = 'validation' if portable and config.pca_components and portable['split']=='test' else portable['split'] if portable else None
-            if portable and row["split"] != expected:
-                problems.append(f"runtime split differs: {row['data_relative_path']}")
-    else:
-        problems.append(f"missing runtime source manifest: {config.relative_to_data(source)}")
     return problems
 
 
 # Sao tập test ra thư mục ngoài kèm manifest và README, trả về thống kê đã copy.
 def export(config, output: Path, *, fields: list[str] | None = None,
            rows: list[dict] | None = None) -> dict:
-    manifest = config.data_root / "dataset512-left/manifest.csv"
+    manifest = config.source_manifest_path
     if rows is None:
         fields, rows = load(manifest)
     test = [row for row in rows if row["split"] == "test"]
@@ -216,10 +202,10 @@ def main() -> None:
                         help="Thư mục nhận bản sao tập test khi --action export")
     args = parser.parse_args()
     config = AppConfig.default()
-    manifest = config.data_root / "dataset512-left/manifest.csv"
+    manifest = config.source_manifest_path
     if args.action == "check":
         problems = check(config)
-        print(f"manifest={config.relative_to_data(manifest)} problems={len(problems)}")
+        print(f"manifest={manifest} problems={len(problems)}")
         for problem in problems:
             print(" -", problem)
         raise SystemExit(1 if problems else 0)
@@ -237,7 +223,7 @@ def main() -> None:
     selection, promoted = assign(rows, seed=args.seed, per_species=args.test_per_species,
                                  approve_reviewed=args.approve_reviewed_candidates, present=present)
     result = report(rows, selection, promoted, seed=args.seed, per_species=args.test_per_species,
-                    source=config.relative_to_data(manifest))
+                    source=str(manifest))
     if not args.dry_run:
         write(manifest, fields, rows)
     if args.report:

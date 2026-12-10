@@ -16,6 +16,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from backend.common.config import AppConfig, PROFILE_SETTINGS, default_weights_for
+from backend.common.dataset import read_source_rows
 from backend.core.features import extract_features
 from backend.services.ingestion import IngestionService
 from backend.common.models import Weights
@@ -105,15 +106,14 @@ def load_query_originals(config, manifest_path):
     """Tra nguồn ảnh truy vấn theo đường dẫn ảnh hoặc đường dẫn mask của nó."""
     from backend.common.config import OFFICIAL_MASK_DIRECTORY
     originals = {}
-    with manifest_path.open(encoding="utf-8-sig", newline="") as stream:
-        for source in csv.DictReader(stream):
-            originals[source["relative_path"]] = source
-            source_path = config.resolve_data_path(source['relative_path'])
-            if source_path.is_relative_to(config.source_root.resolve()):
-                name = source_path.relative_to(config.source_root.resolve())
-                for directory in ('background_removed', 'background_removed-test'):
-                    cutout = Path(directory) / OFFICIAL_MASK_DIRECTORY / name.parent / (name.name + '.png')
-                    originals[cutout.as_posix()] = source
+    for source in read_source_rows(config, manifest_path):
+        originals[source["relative_path"]] = source
+        source_path = config.resolve_data_path(source['relative_path'])
+        if source_path.is_relative_to(config.source_root.resolve()):
+            name = source_path.relative_to(config.source_root.resolve())
+            for directory in ('background_removed', 'background_removed-test'):
+                cutout = Path(directory) / OFFICIAL_MASK_DIRECTORY / name.parent / (name.name + '.png')
+                originals[cutout.as_posix()] = source
     return originals
 
 
@@ -234,10 +234,9 @@ def main():
     load_ms = (perf_counter() - load_start) * 1000
     if len(loaded.candidates) < 500:
         raise SystemExit(f"Evaluation requires at least 500 valid gallery images; got {len(loaded.candidates)}")
-    # Evaluation queries stay outside the database; both splits use the source manifest.
+    # Queries stay outside SQLite; provenance comes from the dataset's own CSV.
     manifest = args.manifest or config.source_manifest_path
-    with manifest.open(encoding="utf-8-sig", newline="") as stream:
-        all_rows = list(csv.DictReader(stream))
+    all_rows = read_source_rows(config, manifest)
     records = archived_gallery_records(config, repository.audit_image_records(), loaded.candidates)
     rows = [row for row in all_rows if row["split"] == args.split]
     validate_query_split(rows, records)
