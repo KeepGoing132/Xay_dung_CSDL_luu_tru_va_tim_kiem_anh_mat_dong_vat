@@ -128,7 +128,7 @@ class GalleryService:
                 if not path.is_file() or path.suffix.lower() not in SCAN_EXTENSIONS:
                     continue
                 relative = self.config.relative_to_data(path)
-                if relative not in known:
+                if relative not in known and not self.config.archived_cutout_path(path).is_file():
                     found.append((path, relative))
         known_pixels = self._known_pixel_hashes() if found else set()
         items = []
@@ -168,6 +168,10 @@ class GalleryService:
         errors = []
         for relative in dict.fromkeys(paths):
             path = self._scan_file(relative)
+            if self.config.archived_cutout_path(path).is_file():
+                errors.append({"filename": path.name, "code": "ARCHIVED_IMAGE",
+                               "message": "Ảnh thuộc bộ đánh giá đã lưu trữ"})
+                continue
             if relative in known:
                 errors.append({"filename": path.name, "code": "DUPLICATE_IMAGE", "message": "Ảnh đã được nhập trước đó"})
                 continue

@@ -158,6 +158,9 @@ def test_scan_finds_new_files_in_source_folder_and_imports_them(gallery):
     config = service.config
     config.source_manifest_path.unlink()
     assert service.scan()["total"] == 0
+    archived = config.relative_to_data(config.source_root / 'cat/5.png')
+    blocked = service.import_scanned([archived])
+    assert not blocked['added'] and blocked['errors'][0]['code'] == 'ARCHIVED_IMAGE'
     fox = drop_into_source_folder(config, "red fox/new1.jpg", png(10))
     loose = drop_into_source_folder(config, "loose.png", png(11))
     copy = drop_into_source_folder(config, "cat/copy-of-gallery.png",

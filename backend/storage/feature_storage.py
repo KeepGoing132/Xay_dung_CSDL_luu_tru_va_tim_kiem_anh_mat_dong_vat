@@ -88,14 +88,17 @@ def _source_catalog(config):
     for row in rows:
         source = row['relative_path']
         path = config.resolve_data_path(source)
-        if not path.is_file():
+        archive = config.archived_cutout_path(path)
+        archived = row.get('split') in {'validation', 'test'} or archive.is_file()
+        if not archived and not path.is_file():
             raise ValueError(f'Source image from old manifest is missing: {source}')
         suffix = path.relative_to(config.source_root.resolve())
         name = suffix.with_name(suffix.name + '.png')
-        masks = [(Path(root) / OFFICIAL_MASK_DIRECTORY / name).as_posix()
-                 for root in ('background_removed', 'background_removed-test')]
-        by_mask.update(dict.fromkeys(masks, source))
-        cutout = next((mask for mask in masks if config.resolve_data_path(mask).is_file()), None)
+        mask = (Path('background_removed') / OFFICIAL_MASK_DIRECTORY / name).as_posix()
+        by_mask.update(dict.fromkeys((mask, config.relative_to_data(archive)), source))
+        if archived:
+            continue
+        cutout = mask if config.resolve_data_path(mask).is_file() else None
         sources.append((row.get('species_name') or None, source, cutout))
     for row in _manifest_rows(config.additions_manifest_path):
         by_mask[row['relative_path']] = row['source_relative_path']
@@ -207,6 +210,16 @@ def _convert_blob_vectors(connection, schema_path):
     bump_revision(connection)
 
 
+def _archived_image_ids(connection):
+    result_ids = ', '.join(f'h.result_{rank}_image_id' for rank in range(1, 6))
+    return connection.execute(
+        "SELECT i.image_id FROM images i "
+        "WHERE i.source_kind='dataset' AND i.status='pending' AND i.cutout_path GLOB 'background_removed-test/*' "
+        "AND NOT EXISTS (SELECT 1 FROM features f WHERE f.image_id=i.image_id) "
+        f"AND NOT EXISTS (SELECT 1 FROM search_history h WHERE i.image_id IN ({result_ids}))"
+    ).fetchall()
+
+
 def initialize(config, load_bundle):
     """Convert by transaction, retaining a verified copy of the source database."""
     config.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -217,12 +230,19 @@ def initialize(config, load_bundle):
         tables = _tables(connection)
         if tables == TABLES:
             columns = _feature_columns(connection)
-            if columns.get('vector_json') == 'TEXT':
+            uses_json = columns.get('vector_json') == 'TEXT'
+            archived = _archived_image_ids(connection)
+            if uses_json and not archived:
                 return None
-            if columns.get('vector_data') != 'BLOB':
+            if not uses_json and columns.get('vector_data') != 'BLOB':
                 raise ValueError('Unsupported feature vector format')
-            backup = _migration_backup(config, 'before-json-vectors')
-            _convert_blob_vectors(connection, config.schema_path)
+            backup = _migration_backup(config, 'before-gallery-only' if uses_json else 'before-json-vectors')
+            if not uses_json:
+                _convert_blob_vectors(connection, config.schema_path)
+            if archived:
+                connection.executemany('DELETE FROM images WHERE image_id=?', archived)
+                if uses_json:
+                    bump_revision(connection)
             _verify_store(connection)
             connection.commit()
             return backup
@@ -254,6 +274,8 @@ def initialize(config, load_bundle):
         connection.executemany(
             "INSERT INTO images(species_name,source_path,cutout_path,source_kind) VALUES (?,?,?,'dataset') "
             "ON CONFLICT(source_path) DO NOTHING", sources)
+        if tables:
+            connection.executemany('DELETE FROM images WHERE image_id=?', _archived_image_ids(connection))
         connection.execute('PRAGMA user_version=1')
         _verify_store(connection)
         connection.commit()

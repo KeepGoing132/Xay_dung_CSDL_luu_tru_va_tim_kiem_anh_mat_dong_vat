@@ -58,7 +58,7 @@ def test_model_pack_preparation_uses_sqlite_review_state(app_config, monkeypatch
     def check_training(config, candidates, progress):
         assert config == app_config
         assert {candidate['source_path'] for candidate in candidates} == {
-            row['relative_path'] for index, row in enumerate(rows) if index != 4
+            row['relative_path'] for index, row in enumerate(rows) if row['split'] == 'gallery' and index != 4
         }
         assert all(candidate['status'] == 'pending' for candidate in candidates)
         raise TrainingChecked

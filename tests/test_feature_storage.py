@@ -139,6 +139,30 @@ def test_conversion_keeps_vectors_and_unprocessed_sources(app_config):
         assert old.execute('SELECT COUNT(*) FROM image_feature_vectors').fetchone()[0] == 4
 
 
+def test_catalog_migration_only_removes_unreferenced_archived_sources(app_config):
+    repo = Repository(app_config)
+    repo.create_schema()
+    with repo.connect() as db, db:
+        db.executemany("INSERT INTO images(image_id, source_path, cutout_path, source_kind) VALUES (?,?,?,'dataset')", [
+            (1, 'old.png', 'background_removed-test/old.png.png'),
+            (2, 'gallery.png', 'background_removed/gallery.png.png'),
+            (3, 'used.png', 'background_removed-test/used.png.png'),
+            (4, 'historical.png', 'background_removed-test/historical.png.png'),
+        ])
+        db.execute("INSERT INTO features VALUES (3,'GABOR','[0.5]')")
+        db.execute('''INSERT INTO search_history(duration_ms,
+                   result_1_image_id,result_1_score,result_2_image_id,result_2_score,
+                   result_3_image_id,result_3_score,result_4_image_id,result_4_score,
+                   result_5_image_id,result_5_score) VALUES (10,4,1,4,1,4,1,4,1,4,1)''')
+    backup = repo.create_schema()
+    assert backup.is_file() and repo.create_schema() is None
+    assert set(repo.image_records([1, 2, 3, 4])) == {2, 3, 4}
+    assert repo.dataset_integrity()['vector_count'] == 1
+    assert len(repo.recent_searches()) == 1
+    with closing(sqlite3.connect(backup)) as db:
+        assert db.execute('SELECT count(*) FROM images').fetchone()[0] == 4
+
+
 def test_failed_conversion_leaves_original_tables_intact(app_config):
     bundle = fixture_bundle(app_config)
     legacy_store(app_config, bundle, bad_history=True)

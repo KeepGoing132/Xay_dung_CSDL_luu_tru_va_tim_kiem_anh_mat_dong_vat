@@ -240,6 +240,11 @@ class AppConfig:
     def source_root(self):
         return self.data_root / "dataset512-left/images512"
 
+    def archived_cutout_path(self, source: Path) -> Path:
+        relative = source.relative_to(self.source_root.resolve())
+        return (self.data_root / 'background_removed-test' / OFFICIAL_MASK_DIRECTORY
+                / relative.with_name(relative.name + '.png'))
+
     # Kích thước cạnh ảnh chuẩn (512 px) dùng khi xử lý và lưu trữ.
     @property
     def image_size(self):

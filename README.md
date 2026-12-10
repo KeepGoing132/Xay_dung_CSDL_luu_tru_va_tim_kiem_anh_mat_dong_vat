@@ -78,9 +78,9 @@ trong SQLite thay đổi để lần tìm kế tiếp nạp lại ứng viên.
 
 ## Dữ liệu
 
-Kho ban đầu chứa 831 ảnh nguồn RGB 512 × 512 của 10 loài. Trong lần chuyển đổi,
-781 ảnh đã duyệt có đủ 3.124 vector. Những ảnh nguồn còn lại vẫn có trong danh mục
-để xử lý và duyệt sau. Ứng dụng dùng một kho chung và không lưu chia tập.
+Kho vận hành có 781 ảnh RGB 512 × 512 đã duyệt, gồm 3.124 vector của 10 loài.
+50 ảnh dùng trong đợt đánh giá cũ được lưu trên ổ đĩa ngoài danh mục SQLite và
+được bỏ qua khi quét thư mục nguồn. Ứng dụng dùng một kho chung và không lưu chia tập.
 CSV cũ thuộc hồ sơ dữ liệu hoặc thí nghiệm, được dùng khi cần nhập hoặc đối chiếu bản cũ.
 
 ## Pipeline chuẩn hóa ảnh trên giao diện

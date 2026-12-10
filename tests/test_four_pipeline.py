@@ -48,6 +48,10 @@ def sources(config, count=6):
         alpha = np.full((512,512),255,dtype=np.uint8); alpha[:30]=0
         mask.putalpha(Image.fromarray(alpha))
         target = service.cutout_path({"source_path": relative, "cutout_path": None});target.parent.mkdir(parents=True,exist_ok=True);mask.save(target)
+        if row['split'] == 'validation':
+            archived = config.archived_cutout_path(path)
+            archived.parent.mkdir(parents=True, exist_ok=True)
+            mask.save(archived)
         rows.append(row)
     with config.source_manifest_path.open('w',encoding='utf-8',newline='') as stream:
         writer=csv.DictWriter(stream,fieldnames=fields);writer.writeheader();writer.writerows(rows)
@@ -192,10 +196,10 @@ def test_pipeline_uses_sqlite_and_does_not_implicitly_approve_sources(app_config
     for path in app_config.data_root.rglob('*.json'):
         path.unlink()
     result = service.run('extract_features', None, lambda **event: None, Event(), 'fixture')
-    assert result['import']['created'] == 6
-    assert repo.dataset_integrity()['vector_count'] == 24
+    assert result['import']['created'] == 5
+    assert repo.dataset_integrity()['vector_count'] == 20
     catalog = service.catalog()
-    assert repo.gallery_counts()['active'] == 0 and catalog['imported'] == 6
+    assert repo.gallery_counts()['active'] == 0 and catalog['imported'] == 5
     assert service.review([catalog['items'][0]['source_id']], 'approved')['updated'] == 1
     assert len(repo.load_candidates(repo.ensure_bundle()).candidates) == 1
     assert not list(app_config.data_root.rglob('*.csv'))
