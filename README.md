@@ -63,7 +63,7 @@ data/                      Dữ liệu runtime (không đưa vào git)
 | Bảng | Dữ liệu |
 |---|---|
 | `images` | Tên loài, đường dẫn ảnh nguồn và PNG trong suốt, trạng thái và loại nguồn |
-| `features` | Mỗi ảnh có bốn dòng khóa ghép (image_id, feature_type). Vector lưu dưới dạng BLOB float64 little-endian |
+| `features` | Mỗi ảnh có bốn dòng khóa ghép (image_id, feature_type). Cột `vector_json` lưu mảng số JSON dạng `TEXT` để xem trực tiếp trong SQLite |
 | `search_history` | Mỗi lần tìm kiếm một dòng, gồm thời điểm, thời gian và năm cặp ID ảnh–điểm tổng |
 
 Hệ thống tạo ảnh nền trắng từ PNG trong suốt khi cần hiển thị hoặc trích đặc trưng.

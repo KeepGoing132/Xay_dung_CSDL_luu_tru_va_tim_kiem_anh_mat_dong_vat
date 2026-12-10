@@ -185,13 +185,12 @@ class Repository:
         if (features.config_signature != bundle.signature or features.config_ids != bundle.config_ids
                 or features.preprocess_version != bundle.preprocess_version):
             raise invalid('CONFIG_MISMATCH', 'Đặc trưng không khớp cấu hình')
-        return [(spec.feature_type, self._validate_vector(features.vectors[key], spec)
-                 .astype(feature_storage.VECTOR_DTYPE, copy=False).tobytes())
+        return [(spec.feature_type, feature_storage.encode_vector(self._validate_vector(features.vectors[key], spec)))
                 for key, spec in bundle.configs.items()]
 
     @staticmethod
     def _insert_vectors(connection, image_id, vector_rows):
-        connection.executemany('INSERT INTO features(image_id, feature_type, vector_data) VALUES (?,?,?)',
+        connection.executemany('INSERT INTO features(image_id, feature_type, vector_json) VALUES (?,?,?)',
                                [(image_id, kind, raw) for kind, raw in vector_rows])
 
     def insert_with_vectors(self, source_path, cutout_path, species, source_kind, status, features, bundle):
@@ -225,9 +224,9 @@ class Repository:
         if feature is None:
             raise ValueError('Unknown feature configuration')
         with self.connect() as connection:
-            rows = connection.execute('SELECT vector_data FROM features WHERE feature_type=? ORDER BY image_id',
+            rows = connection.execute('SELECT vector_json FROM features WHERE feature_type=? ORDER BY image_id',
                                       (feature.feature_type,))
-            return [np.frombuffer(row[0], dtype=feature_storage.VECTOR_DTYPE).tolist() for row in rows]
+            return [feature_storage.decode_vector(row[0]).tolist() for row in rows]
 
     def registered_configs(self):
         bundle = self.ensure_bundle()
@@ -243,7 +242,7 @@ class Repository:
             ).fetchall()
             feature_rows = connection.execute(
                 "SELECT f.* FROM features f JOIN images i USING(image_id) WHERE i.status='approved'").fetchall()
-        stored = {(row['image_id'], row['feature_type']): row['vector_data'] for row in feature_rows}
+        stored = {(row['image_id'], row['feature_type']): row['vector_json'] for row in feature_rows}
         for row in rows:
             image_id, species_name, cutout = row
             try:
@@ -257,12 +256,12 @@ class Repository:
                 continue
             try:
                 vectors = {key: self._validate_vector(
-                    np.frombuffer(stored[image_id, cfg.feature_type], dtype=feature_storage.VECTOR_DTYPE), cfg)
+                    feature_storage.decode_vector(stored[image_id, cfg.feature_type]), cfg)
                     for key, cfg in bundle.configs.items()}
             except KeyError:
                 rejected.append(RejectedCandidate(image_id, cutout, 'MISSING_FEATURE'))
                 continue
-            except (ValueError, AppError) as exc:
+            except (ValueError, OverflowError, AppError) as exc:
                 rejected.append(RejectedCandidate(image_id, cutout, f'INVALID_VECTOR: {exc}'))
                 continue
             candidates.append(Candidate(image_id, cutout, species_name, FeatureBundle.from_vectors(

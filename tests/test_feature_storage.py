@@ -47,10 +47,11 @@ def test_image_vector_transaction_and_backup(app_config, tmp_path):
     with Repository(replace(app_config, db_path=backup)).connect() as db:
         assert {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")} == TABLES
         assert len(db.execute('SELECT * FROM features WHERE image_id=?', (image_id,)).fetchall()) == 4
+        assert db.execute("SELECT typeof(vector_json), json_extract(vector_json, '$[0]') FROM features LIMIT 1").fetchone()[:] == ('text', 1.0)
         with pytest.raises(sqlite3.IntegrityError):
-            db.execute("UPDATE features SET vector_data='[0]'")
+            db.execute("UPDATE features SET vector_json='not json'")
         with pytest.raises(sqlite3.IntegrityError):
-            db.execute("INSERT INTO features VALUES (999, 'HOG', zeroblob(40))")
+            db.execute("INSERT INTO features VALUES (999, 'HOG', '[0]')")
     with pytest.raises(FileExistsError):
         repo.backup_to(backup)
 
@@ -89,6 +90,36 @@ def legacy_store(config, bundle, *, bad_history=False):
             db.execute('INSERT INTO image_feature_vectors VALUES (11,?,?)', (spec.config_id,json.dumps(vector.tolist())))
         if bad_history:
             db.execute("INSERT INTO search_queries VALUES (1,'2026-01-02 00:00:00',23.5)")
+
+
+def test_blob_store_converts_to_visible_json_without_changing_values_or_catalog(app_config):
+    repo = Repository(app_config)
+    repo.create_schema()
+    values = np.array([0.5080698145678557, -0.2336532266686341, -0.0], dtype='<f8')
+    with repo.connect() as db, db:
+        db.executescript("""
+            DROP TABLE features;
+            CREATE TABLE features (
+                image_id INTEGER NOT NULL REFERENCES images(image_id),
+                feature_type TEXT NOT NULL,
+                vector_data BLOB NOT NULL,
+                PRIMARY KEY (image_id, feature_type)
+            ) WITHOUT ROWID;
+            INSERT INTO images(image_id, source_path, cutout_path, source_kind, status)
+            VALUES (1, 'source.png', 'cutout.png', 'dataset', 'approved'),
+                   (2, 'pending.png', NULL, 'dataset', 'pending');
+        """)
+        db.execute("INSERT INTO features VALUES (1, 'HOG', ?)", (values.tobytes(),))
+
+    backup = repo.create_schema()
+    assert backup.is_file() and repo.create_schema() is None
+    with repo.connect() as db:
+        text, stored_type = db.execute('SELECT vector_json, typeof(vector_json) FROM features').fetchone()
+        assert stored_type == 'text'
+        assert np.asarray(json.loads(text), dtype='<f8').tobytes() == values.tobytes()
+        assert [row[0] for row in db.execute('SELECT status FROM images ORDER BY image_id')] == ['approved', 'pending']
+    with closing(sqlite3.connect(backup)) as old:
+        assert old.execute('SELECT vector_data FROM features').fetchone()[0] == values.tobytes()
 
 
 def test_conversion_keeps_vectors_and_unprocessed_sources(app_config):

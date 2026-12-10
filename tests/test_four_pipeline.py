@@ -89,9 +89,9 @@ def test_database_accepts_only_the_four_supported_feature_types(app_config):
     with repo.connect() as db:
         db.execute("INSERT INTO images(source_path,source_kind) VALUES ('one.png','dataset')")
         for name in ('HOG', 'SPATIAL_HSV', 'ROOTSIFT_VLAD', 'GABOR'):
-            db.execute("INSERT INTO features VALUES (1,?,zeroblob(8))", (name,))
+            db.execute("INSERT INTO features VALUES (1,?,'[0]')", (name,))
         with pytest.raises(sqlite3.IntegrityError):
-            db.execute("INSERT INTO features VALUES (1,'UNKNOWN',zeroblob(8))")
+            db.execute("INSERT INTO features VALUES (1,'UNKNOWN','[0]')")
         assert db.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
         assert not db.execute('PRAGMA foreign_key_check').fetchall()
 

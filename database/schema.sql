@@ -13,7 +13,11 @@ CREATE TABLE IF NOT EXISTS images (
 CREATE TABLE IF NOT EXISTS features (
     image_id INTEGER NOT NULL REFERENCES images(image_id) ON DELETE CASCADE,
     feature_type TEXT NOT NULL CHECK (feature_type IN ('HOG', 'SPATIAL_HSV', 'ROOTSIFT_VLAD', 'GABOR')),
-    vector_data BLOB NOT NULL CHECK (typeof(vector_data) = 'blob' AND length(vector_data) > 0 AND length(vector_data) % 8 = 0),
+    vector_json TEXT NOT NULL CHECK (
+        typeof(vector_json) = 'text' AND CASE WHEN json_valid(vector_json)
+            THEN json_type(vector_json) = 'array' AND json_array_length(vector_json) > 0
+            ELSE 0 END
+    ),
     PRIMARY KEY (image_id, feature_type)
 ) WITHOUT ROWID;
 

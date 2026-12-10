@@ -16,7 +16,18 @@ TABLES = {'images', 'features', 'search_history'}
 HISTORY_COLUMNS = tuple(
     f'result_{rank}_{field}' for rank in range(1, 6) for field in ('image_id', 'score')
 )
-VECTOR_DTYPE = np.dtype('<f8')
+LEGACY_VECTOR_DTYPE = np.dtype('<f8')
+
+
+def encode_vector(values):
+    return json.dumps(values.tolist(), separators=(',', ':'), allow_nan=False)
+
+
+def decode_vector(raw):
+    values = json.loads(raw)
+    if not isinstance(values, list) or not values or any(type(value) not in (float, int) for value in values):
+        raise ValueError('A feature vector must be a nonempty JSON array of numbers')
+    return np.asarray(values, dtype=np.float64)
 
 
 def _open(path):
@@ -32,13 +43,17 @@ def _tables(connection):
     )}
 
 
+def _feature_columns(connection):
+    return {row['name']: row['type'] for row in connection.execute('PRAGMA table_info(features)')}
+
+
 @contextmanager
 def connect(config):
     if not config.db_path.is_file():
         raise invalid('PERSISTENCE_ERROR', 'CSDL chưa được tạo; chạy scripts/init_db.py')
     connection = _open(config.db_path)
     try:
-        if _tables(connection) != TABLES:
+        if _tables(connection) != TABLES or _feature_columns(connection).get('vector_json') != 'TEXT':
             raise invalid('PERSISTENCE_ERROR', 'CSDL cần được chuyển đổi; chạy scripts/init_db.py')
         yield connection
     finally:
@@ -130,10 +145,10 @@ def _copy_old(connection, config, tables, by_mask, bundle):
         def vectors():
             for row in connection.execute(f'SELECT image_id, config_id, vector_json FROM {table}'):
                 kind, dimension = config_types[row['config_id']]
-                values = np.asarray(json.loads(row['vector_json']), dtype=VECTOR_DTYPE)
+                values = decode_vector(row['vector_json'])
                 if values.shape != (dimension,) or not np.isfinite(values).all():
                     raise ValueError(f'Invalid legacy vector for image {row["image_id"]}')
-                yield row['image_id'], kind, values.tobytes()
+                yield row['image_id'], kind, encode_vector(values)
         connection.executemany('INSERT INTO features VALUES (?, ?, ?)', vectors())
     history_insert = ('INSERT INTO search_history(search_id, created_at, duration_ms, '
                       + ', '.join(HISTORY_COLUMNS) + ') VALUES (' + ', '.join(['?'] * 13) + ')')
@@ -160,6 +175,38 @@ def _backup(source, destination):
         raise
 
 
+def _migration_backup(config, label):
+    stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
+    backup = config.data_root / 'backups' / f'{config.db_path.stem}-{label}-{stamp}.db'
+    with closing(_open(config.db_path)) as reader:
+        _backup(reader, backup)
+    return backup
+
+
+def _verify_store(connection):
+    if (_tables(connection) != TABLES or _feature_columns(connection).get('vector_json') != 'TEXT'
+            or connection.execute('PRAGMA foreign_key_check').fetchall()
+            or connection.execute('PRAGMA integrity_check').fetchone()[0] != 'ok'):
+        raise ValueError('Converted database failed validation')
+
+
+def _convert_blob_vectors(connection, schema_path):
+    connection.execute('ALTER TABLE features RENAME TO legacy_features')
+    _execute_schema(connection, schema_path)
+
+    def vectors():
+        query = 'SELECT image_id, feature_type, vector_data FROM legacy_features'
+        for image_id, kind, raw in connection.execute(query):
+            values = np.frombuffer(raw, dtype=LEGACY_VECTOR_DTYPE)
+            if not values.size or not np.isfinite(values).all():
+                raise ValueError(f'Invalid BLOB vector for image {image_id}, {kind}')
+            yield image_id, kind, encode_vector(values)
+
+    connection.executemany('INSERT INTO features(image_id, feature_type, vector_json) VALUES (?, ?, ?)', vectors())
+    connection.execute('DROP TABLE legacy_features')
+    bump_revision(connection)
+
+
 def initialize(config, load_bundle):
     """Convert by transaction, retaining a verified copy of the source database."""
     config.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -169,7 +216,16 @@ def initialize(config, load_bundle):
         connection.execute('BEGIN IMMEDIATE')
         tables = _tables(connection)
         if tables == TABLES:
-            return None
+            columns = _feature_columns(connection)
+            if columns.get('vector_json') == 'TEXT':
+                return None
+            if columns.get('vector_data') != 'BLOB':
+                raise ValueError('Unsupported feature vector format')
+            backup = _migration_backup(config, 'before-json-vectors')
+            _convert_blob_vectors(connection, config.schema_path)
+            _verify_store(connection)
+            connection.commit()
+            return backup
         by_mask, sources = _source_catalog(config)
         if tables:
             required = {'images', 'species', 'feature_configurations', 'search_queries', 'search_results'}
@@ -177,10 +233,7 @@ def initialize(config, load_bundle):
                 raise ValueError(f'Unsupported database schema: {sorted(tables)}')
             if connection.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
                 raise ValueError('Old database failed integrity check')
-            stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
-            backup = config.data_root / 'backups' / f'{config.db_path.stem}-before-three-tables-{stamp}.db'
-            with closing(_open(config.db_path)) as reader:
-                _backup(reader, backup)
+            backup = _migration_backup(config, 'before-three-tables')
             connection.execute('ALTER TABLE images RENAME TO legacy_images')
         _execute_schema(connection, config.schema_path)
         if tables:
@@ -202,9 +255,7 @@ def initialize(config, load_bundle):
             "INSERT INTO images(species_name,source_path,cutout_path,source_kind) VALUES (?,?,?,'dataset') "
             "ON CONFLICT(source_path) DO NOTHING", sources)
         connection.execute('PRAGMA user_version=1')
-        if (_tables(connection) != TABLES or connection.execute('PRAGMA foreign_key_check').fetchall()
-                or connection.execute('PRAGMA integrity_check').fetchone()[0] != 'ok'):
-            raise ValueError('Converted database failed validation')
+        _verify_store(connection)
         connection.commit()
     except Exception:
         connection.rollback()
