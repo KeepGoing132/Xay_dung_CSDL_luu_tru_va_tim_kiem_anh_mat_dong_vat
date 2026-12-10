@@ -65,7 +65,9 @@ def candidate_count(search):
 def test_added_images_wait_for_review_then_join_search(gallery):
     service, search, calls = gallery
     before = candidate_count(search)
-    result = service.add_images([("a.png", png(1)), ("b.jpg", png(2))], "  Red   Fox ")
+    paths = [drop_into_source_folder(service.config, f"Red   Fox/{name}", png(seed))
+             for name, seed in [("a.png", 1), ("b.jpg", 2)]]
+    result = service.import_scanned(paths)
     assert not result["errors"] and len(result["added"]) == 2
     assert len(calls) == 1, "cả lô chỉ gọi model một lần"
     assert candidate_count(search) == before, "ảnh chờ duyệt chưa được tìm kiếm"
@@ -84,14 +86,15 @@ def test_added_images_wait_for_review_then_join_search(gallery):
 
 def test_duplicates_bad_files_and_invalid_species(gallery):
     service, _, _ = gallery
-    first = service.add_images([("a.png", png(3))], "cat")
+    first = service.import_scanned([drop_into_source_folder(service.config, "cat/a.png", png(3))])
     assert len(first["added"]) == 1
-    again = service.add_images([("copy.png", png(3)), ("broken.png", b"not an image")], "cat")
+    copy = drop_into_source_folder(service.config, "cat/copy.png", png(3))
+    broken = drop_into_source_folder(service.config, "cat/broken.png", b"not an image")
+    again = service.import_scanned([copy, broken])
     assert not again["added"]
     assert {error["code"] for error in again["errors"]} == {"DUPLICATE_IMAGE", "INVALID_IMAGE"}
-    with pytest.raises(AppError) as error:
-        service.add_images([("a.png", png(4))], "../cat")
-    assert error.value.code == "INVALID_SPECIES"
+    invalid_path = drop_into_source_folder(service.config, "cat!!!/a.png", png(4))
+    assert service.import_scanned([invalid_path])["errors"][0]["code"] == "INVALID_SPECIES"
 
 
 def test_remove_and_restore_original_images(gallery):
@@ -138,7 +141,7 @@ def test_model_failure_is_reported(gallery, monkeypatch):
     service, _, _ = gallery
     monkeypatch.setattr(service.processing, "_model", lambda *args: (_ for _ in ()).throw(ValueError("GPU unavailable")))
     with pytest.raises(AppError) as error:
-        service.add_images([("a.png", png(5))], "cat")
+        service.import_scanned([drop_into_source_folder(service.config, "cat/a.png", png(5))])
     assert error.value.code == "BACKGROUND_FAILED"
     assert service.listing("pending")["counts"]["pending"] == 0
 
@@ -151,8 +154,9 @@ def test_gallery_web_api(gallery, monkeypatch):
     monkeypatch.setattr(web, "services_for_profile", lambda profile: (config, repository, search))
     monkeypatch.setattr(web, "gallery_service", lambda request: service)
     with TestClient(web.app) as client:
-        added = client.post("/api/gallery/images", data={"species": "owl"},
-                            files=[("images", ("x.png", png(6), "image/png")), ("images", ("y.png", png(7), "image/png"))])
+        paths = [drop_into_source_folder(config, f"owl/{name}.png", png(seed))
+                 for name, seed in [("x", 6), ("y", 7)]]
+        added = client.post("/api/gallery/scan/import", json={"paths": paths})
         assert added.status_code == 200, added.text
         ids = [item["image_id"] for item in added.json()["added"]]
         listing = client.get("/api/gallery?view=pending").json()
@@ -166,6 +170,9 @@ def test_gallery_web_api(gallery, monkeypatch):
         assert client.get("/api/gallery/image/99999/processed").status_code == 404
         page = client.get("/")
         assert page.status_code == 200 and 'id="view-gallery"' in page.text
+        assert 'id="gallery-batch"' in page.text and 'id="gallery-page-select"' in page.text
+        for view in ('dataset', 'processing', 'normalize', 'method'):
+            assert f'id="view-{view}"' not in page.text
 
 
 def drop_into_source_folder(config, relative, payload):

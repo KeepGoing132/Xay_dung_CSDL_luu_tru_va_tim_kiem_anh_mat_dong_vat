@@ -201,9 +201,11 @@ def test_pipeline_uses_sqlite_and_does_not_implicitly_approve_sources(app_config
     result = service.run('extract_features', None, lambda **event: None, Event(), 'fixture')
     assert result['import']['created'] == 5
     assert repo.dataset_integrity()['vector_count'] == 20
-    catalog = service.catalog()
-    assert repo.gallery_counts()['active'] == 0 and catalog['imported'] == 5
-    assert service.review([catalog['items'][0]['source_id']], 'approved')['updated'] == 1
+    from backend.services.gallery_service import GalleryService
+    gallery = GalleryService(app_config, repo, service)
+    assert repo.gallery_counts()['active'] == 0 and service.summary()['imported'] == 5
+    image_id = gallery.listing('pending')['items'][0]['image_id']
+    assert gallery.update([image_id], 'approve')['updated'] == 1
     assert len(repo.load_candidates(repo.ensure_bundle()).candidates) == 1
     assert not list(app_config.data_root.rglob('*.csv'))
 

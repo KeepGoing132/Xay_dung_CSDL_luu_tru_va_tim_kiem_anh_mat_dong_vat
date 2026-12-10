@@ -126,7 +126,6 @@ test('gallery batch panel starts processing and disables controls while running'
   const status = requests.at(-1);
   const url = new URL(status.url, 'http://localhost');
   assert.equal(url.pathname, '/api/processing');
-  assert.equal(url.searchParams.get('limit'), '1');
   respond(status, {...data, busy: false, job: null});
   await new Promise(setImmediate);
   const start = node('#test-batch-button').events.click();

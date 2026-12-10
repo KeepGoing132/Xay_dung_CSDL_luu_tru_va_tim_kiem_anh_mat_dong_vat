@@ -57,39 +57,16 @@ class DatasetProcessingService:
         relative = source.relative_to(root) if source.is_relative_to(root) else Path(row['source_path'])
         return self.cutouts / relative.parent / (relative.name + '.png')
 
-    def preview_path(self, source_id, kind):
-        row = self.repository.image_records([source_id]).get(source_id)
-        if not row or kind not in {'original', 'mask'}:
-            raise ValueError('Invalid preview request')
-        path = (self.config.resolve_data_path(row['source_path']) if kind == 'original'
-                else self.cutout_path(row))
-        if not path.is_file():
-            raise FileNotFoundError(path)
-        return path
-
-    def catalog(self, offset=0, limit=24, ready_only=False):
-        if offset < 0 or not 1 <= limit <= 48:
-            raise ValueError('Invalid review page')
+    def summary(self):
         rows = self.sources()
-        available = [(row, self.cutout_path(row)) for row in rows]
-        visible = [(row, mask) for row, mask in available if not ready_only or mask.is_file()]
-        items = []
-        for row, mask in visible[offset:offset+limit]:
-            image_id = row['image_id']
-            ready = row['feature_count'] == 4 and mask.is_file()
-            stamp = mask.stat().st_mtime_ns if mask.is_file() else None
-            items.append({'source_id': image_id, 'species': row['species_name'] or 'Chưa định danh',
-                          'source_path': row['source_path'],
-                          'original_url': f'/api/processing/preview/{image_id}/original',
-                          'mask_url': f'/api/processing/preview/{image_id}/mask?version={stamp}' if stamp else None,
-                          'image_id': image_id if ready else None,
-                          'quality_status': row['status'] if ready else 'not_imported'})
-        return {'total': len(rows), 'page_total': len(visible), 'offset': offset, 'limit': limit,
-                'items': items, 'cutouts': sum(mask.is_file() for _, mask in available),
-                'imported': sum(row['feature_count'] == 4 for row in rows),
-                'approved_gallery': self.repository.gallery_counts()['active'],
-                'output_folder': self.config.relative_to_data(self.cutouts),
-                'database': self.config.relative_to_data(self.config.db_path), 'image_size': self.config.image_size}
+        return {
+            'total': len(rows),
+            'cutouts': sum(self.cutout_path(row).is_file() for row in rows),
+            'imported': sum(row['feature_count'] == 4 for row in rows),
+            'approved_gallery': self.repository.gallery_counts()['active'],
+            'output_folder': self.config.relative_to_data(self.cutouts),
+            'database': self.config.relative_to_data(self.config.db_path),
+        }
 
     def validate_ready(self, row):
         if not row['cutout_path'] or row['feature_count'] != 4:
@@ -100,21 +77,6 @@ class DatasetProcessingService:
         except OSError as exc:
             raise invalid('IMAGE_NOT_READY', 'Không tìm thấy PNG tách nền hợp lệ',
                           image_id=row['image_id']) from exc
-
-    def review(self, source_ids, status):
-        if (not isinstance(status, str) or status not in {'approved', 'rejected', 'pending'} or not source_ids
-                or any(type(image_id) is not int for image_id in source_ids)):
-            raise ValueError('Choose images and a valid review decision')
-        rows = {row['image_id']: row for row in self.sources()}
-        decisions = []
-        for image_id in sorted(set(source_ids)):
-            row = rows.get(image_id)
-            if not row or row['feature_count'] != 4 or row['status'] == 'removed':
-                raise ValueError('Ảnh chưa có đủ đặc trưng hoặc đã bị xóa khỏi kho')
-            self.validate_ready(row)
-            decisions.append((image_id, row['status'], status))
-        self.repository.set_statuses(decisions)
-        return {'updated': len(decisions), 'quality_status': status}
 
     def _model(self, arguments, log, cancelled, progress=None):
         arguments = [*arguments, '--provider', 'directml', '--threads', '2', '--no-report']

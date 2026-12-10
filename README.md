@@ -39,7 +39,7 @@ frontend/                  GIAO DIỆN · templates/index.html, static/ (app.js,
 backend/                   BACKEND (Python)
   api/app.py               Web API Starlette: route, JSON, xử lý lỗi
   services/                Điều phối: search_service, processing_service, gallery_service,
-                           normalization_service, ingestion, background_import, dataset_preparation
+                           ingestion, background_import, dataset_preparation
   core/                    Xử lý ảnh thuần
     preprocessing.py       EXIF, crop vuông, nền trắng, RGB 512
     cutouts.py             Kiểm tra ảnh tách nền

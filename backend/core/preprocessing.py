@@ -7,7 +7,7 @@ import numpy as np
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from ..common.config import PREPROCESS_VERSION, preprocessing_size, requires_background
-from ..common.errors import AppError, invalid
+from ..common.errors import invalid
 from ..common.models import CropBox, ProcessedImage
 
 
@@ -51,15 +51,6 @@ def _resolve_crop(image: Image.Image, crop: CropBox | None) -> CropBox:
             crop={"x": crop.x, "y": crop.y, "size": crop.size},
         )
     return crop
-
-
-def normalization_steps(image_bytes: bytes, crop: CropBox | None = None) -> dict:
-    """Ảnh trung gian để hiển thị pipeline: sau sửa hướng EXIF và sau khi cắt vuông (chưa đổi kích thước)."""
-    image = _open_or_raise(image_bytes)
-    resolved = _resolve_crop(image, crop)
-    oriented = _to_rgb_on_white(image)
-    box = (resolved.x, resolved.y, resolved.x + resolved.size, resolved.y + resolved.size)
-    return {"oriented": oriented, "crop": resolved, "cropped": oriented.crop(box)}
 
 
 # Chuẩn hóa ảnh nguồn: cắt vuông, ghép nền trắng, resize và băm điểm ảnh.

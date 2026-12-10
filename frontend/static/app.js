@@ -529,7 +529,7 @@
   async function refreshProcessing() {
     clearTimeout(processingPoll);
     try {
-      const response = await fetch(apiUrl("/api/processing?limit=1"));
+      const response = await fetch(apiUrl("/api/processing"));
       const data = await response.json();
       if (!response.ok) throw new Error(data.error?.message || "Không đọc được trạng thái");
       const finished = processingBusy && !data.busy;

@@ -31,8 +31,7 @@ from ..storage.repository import Repository
 from ..services.search_service import SearchService
 from ..core.preprocessing import preprocess_image, encode_processed_png
 from ..services.processing_service import DatasetProcessingService, ProcessingJobs
-from ..services.gallery_service import GalleryService, MAX_FILES_PER_REQUEST, MAX_IMAGE_BYTES
-from ..services.normalization_service import NormalizationService
+from ..services.gallery_service import GalleryService
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -310,16 +309,13 @@ async def history_api(request: Request) -> JSONResponse:
     return JSONResponse({"query_id": query_id, "items": items})
 
 
-# API xử lý dữ liệu: GET trả danh mục ảnh, POST khởi động tác vụ mới.
+# API xử lý dữ liệu: GET trả trạng thái, POST khởi động tác vụ mới.
 async def processing_api(request: Request) -> JSONResponse:
     request_services(request)
     jobs = processing_jobs()
     if request.method == "GET":
-        catalog = await run_in_threadpool(jobs.service.catalog,
-                                         int(request.query_params.get("offset", 0)),
-                                         int(request.query_params.get("limit", 24)),
-                                         request.query_params.get("ready_only", "false") == "true")
-        return JSONResponse({**catalog, "job": jobs.latest(), "busy": jobs.busy})
+        summary = await run_in_threadpool(jobs.service.summary)
+        return JSONResponse({**summary, "job": jobs.latest(), "busy": jobs.busy})
     body = await request.json()
     if not isinstance(body, dict):
         raise ValueError("Invalid processing request")
@@ -331,27 +327,6 @@ async def processing_api(request: Request) -> JSONResponse:
 async def processing_cancel_api(request: Request) -> JSONResponse:
     request_services(request)
     return JSONResponse({"job": processing_jobs().cancel()})
-
-
-# API duyệt ảnh nguồn: cập nhật trạng thái chất lượng, trả kết quả duyệt.
-async def processing_review_api(request: Request) -> JSONResponse:
-    request_services(request)
-    jobs = processing_jobs()
-    if jobs.busy:
-        raise AppError("PROCESSING_BUSY", "Hãy đợi tác vụ hoàn tất trước khi duyệt ảnh")
-    body = await request.json()
-    if not isinstance(body, dict) or not isinstance(body.get("source_ids"), list):
-        raise ValueError("Choose source images to review")
-    result = await run_in_threadpool(jobs.service.review, body["source_ids"], body.get("quality_status"))
-    return JSONResponse(result)
-
-
-# API trả file PNG xem trước ảnh nguồn theo mã và loại yêu cầu.
-async def processing_preview_api(request: Request):
-    request_services(request)
-    path = await run_in_threadpool(processing_jobs().service.preview_path,
-                                  request.path_params["source_id"], request.path_params["kind"])
-    return FileResponse(path, media_type="image/png")
 
 
 # Tạo GalleryService gắn với config, repository và dịch vụ xử lý hiện hành.
@@ -367,47 +342,6 @@ async def gallery_api(request: Request) -> JSONResponse:
     listing = await run_in_threadpool(service.listing, params.get("view", "active"), params.get("species") or None,
                                       int(params.get("offset", 0)), int(params.get("limit", 24)))
     return JSONResponse(listing)
-
-
-# Đọc vùng cắt tùy chọn từ form, trả CropBox hoặc None nếu không bật.
-def form_crop(form) -> CropBox | None:
-    if str(form.get("use_crop", "false")).lower() != "true":
-        return None
-    x, y, size = (optional_int(form, key) for key in ("crop_x", "crop_y", "crop_size"))
-    if x is None or y is None or size is None:
-        raise AppError("INVALID_CROP", "Vùng cắt chưa có đủ tọa độ")
-    return CropBox(x=x, y=y, size=size)
-
-
-# API chuẩn hóa ảnh tải lên: kiểm tra dung lượng, crop rồi trả kết quả.
-async def normalize_api(request: Request) -> JSONResponse:
-    config, _, _ = request_services(request)
-    form = await request.form()
-    upload = form.get("image")
-    if upload is None or not hasattr(upload, "read"):
-        raise AppError("INVALID_IMAGE", "Vui lòng chọn một ảnh")
-    payload = await upload.read(MAX_IMAGE_BYTES + 1)
-    if len(payload) > MAX_IMAGE_BYTES:
-        raise AppError("INVALID_IMAGE", "Ảnh vượt quá giới hạn 20 MB")
-    service = NormalizationService(config, processing_jobs().service)
-    return JSONResponse(await run_in_threadpool(service.run, payload, form_crop(form)))
-
-
-# API thêm nhiều ảnh mới vào gallery kèm loài và vùng cắt tùy chọn.
-async def gallery_add_api(request: Request) -> JSONResponse:
-    service = gallery_service(request)
-    if processing_jobs().busy:
-        raise AppError("PROCESSING_BUSY", "Đang có tác vụ xử lý dữ liệu; hãy đợi xong rồi thêm ảnh")
-    form = await request.form(max_files=MAX_FILES_PER_REQUEST + 1)
-    uploads = [item for item in form.getlist("images") if hasattr(item, "read")]
-    if len(uploads) > MAX_FILES_PER_REQUEST:
-        raise AppError("INVALID_IMAGE", f"Mỗi lần gửi tối đa {MAX_FILES_PER_REQUEST} ảnh")
-    files = []
-    for upload in uploads:
-        payload = await upload.read(MAX_IMAGE_BYTES + 1)
-        files.append((upload.filename or "image", payload))
-    result = await run_in_threadpool(service.add_images, files, form.get("species"), form_crop(form))
-    return JSONResponse(result)
 
 
 # API quét thư mục dữ liệu, trả danh sách ảnh có thể nhập vào gallery.
@@ -495,11 +429,7 @@ routes = [
     Route("/api/history/{query_id:int}", history_api),
     Route("/api/processing", processing_api, methods=["GET", "POST"]),
     Route("/api/processing/cancel", processing_cancel_api, methods=["POST"]),
-    Route("/api/processing/review", processing_review_api, methods=["POST"]),
-    Route("/api/processing/preview/{source_id:int}/{kind}", processing_preview_api),
-    Route("/api/normalize", normalize_api, methods=["POST"]),
     Route("/api/gallery", gallery_api),
-    Route("/api/gallery/images", gallery_add_api, methods=["POST"]),
     Route("/api/gallery/update", gallery_update_api, methods=["POST"]),
     Route("/api/gallery/scan", gallery_scan_api),
     Route("/api/gallery/scan/preview", gallery_scan_preview_api),

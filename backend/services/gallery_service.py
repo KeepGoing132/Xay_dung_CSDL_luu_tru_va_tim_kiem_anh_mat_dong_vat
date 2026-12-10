@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from hashlib import sha256
-from io import BytesIO
 from pathlib import Path
 import re
 import shutil
@@ -46,11 +45,6 @@ class GalleryService:
         self.config = config
         self.repository = repository
         self.processing = processing or DatasetProcessingService(config)
-
-    # Giữ nguyên tệp nguồn của ảnh tải lên.
-    @property
-    def images_root(self) -> Path:
-        return self.config.data_root / "gallery_additions" / "sources"
 
     # Thư mục lưu mask nền của ảnh thêm từ giao diện.
     @property
@@ -196,7 +190,7 @@ class GalleryService:
                 errors.append({"filename": path.name, "code": exc.code, "message": exc.message})
                 continue
             groups.setdefault(species, []).append(
-                {"filename": path.name, "payload": path.read_bytes(), "scanned_from": relative})
+                {"filename": path.name, "payload": path.read_bytes(), "source_path": relative})
         added = []
         for species, entries in groups.items():
             result = self._add_entries(entries, species)
@@ -204,22 +198,10 @@ class GalleryService:
             errors.extend(result["errors"])
         return {"added": added, "errors": errors}
 
-    def add_images(self, files: list[tuple[str, bytes]], species: str, crop=None) -> dict:
-        """Chuẩn hóa → tách nền (một lần gọi model cho cả lô) → trích đặc trưng → lưu CSDL (chờ duyệt).
-
-        crop chỉ áp dụng khi thêm đúng một ảnh (vùng chọn ở trang Chuẩn hóa ảnh)."""
-        if crop is not None and len(files) != 1:
-            raise invalid("INVALID_CROP", "Vùng cắt chỉ dùng khi thêm một ảnh")
-        if not files:
-            raise invalid("INVALID_IMAGE", "Hãy chọn ít nhất một ảnh")
-        if len(files) > MAX_FILES_PER_REQUEST:
-            raise invalid("INVALID_IMAGE", f"Mỗi lần gửi tối đa {MAX_FILES_PER_REQUEST} ảnh")
-        return self._add_entries([{"filename": name, "payload": payload, "crop": crop} for name, payload in files], species)
-
     # Chuẩn hóa ảnh, chặn trùng, tách nền rồi nhập CSDL; trả kết quả và lỗi.
     def _add_entries(self, entries: list[dict], species: str) -> dict:
         with _GALLERY_IMPORT_LOCK:
-            return self._register_entries(entries, normalize_species(species))
+            return self._register_entries(entries, species)
 
     def _register_entries(self, entries, species):
         bundle = self.repository.ensure_bundle()
@@ -227,24 +209,23 @@ class GalleryService:
         known = self._known_pixel_hashes()
         errors, prepared = [], []
         for entry in entries:
-            name, payload = Path(entry["filename"] or "image").name, entry["payload"]
+            name, payload = entry["filename"], entry["payload"]
             try:
                 if not payload:
                     raise invalid("INVALID_IMAGE", "Tệp ảnh rỗng")
                 if len(payload) > MAX_IMAGE_BYTES:
                     raise invalid("INVALID_IMAGE", "Ảnh vượt quá giới hạn 20 MB")
                 # Cùng chuẩn hóa với ảnh nguồn và ảnh query: EXIF, crop vuông giữa ảnh, RGB 512.
-                source = preprocess_image(payload, entry.get("crop"), preprocess_version=SOURCE_PREPROCESS_VERSION)
+                source = preprocess_image(payload, preprocess_version=SOURCE_PREPROCESS_VERSION)
                 if source.pixel_sha256 in known:
                     raise invalid("DUPLICATE_IMAGE", "Ảnh này đã có trong bộ dữ liệu")
                 known.add(source.pixel_sha256)
                 stem = source.pixel_sha256
-                with Image.open(BytesIO(payload)) as original:
-                    extension = {'PNG': '.png', 'JPEG': '.jpg', 'WEBP': '.webp'}.get(original.format, '.img')
-                prepared.append({'filename': name, 'stem': stem, 'rgb_png': encode_processed_png(source),
-                                 'source_payload': payload, 'source_file': self.images_root / folder / (stem + extension),
-                                 'cutout_path': self.cutouts_root / folder / (stem + '.png.png'),
-                                 'scanned_from': entry.get('scanned_from', '')})
+                prepared.append({
+                    'filename': name, 'stem': stem, 'rgb_png': encode_processed_png(source),
+                    'source_path': entry['source_path'],
+                    'cutout_path': self.cutouts_root / folder / (stem + '.png.png'),
+                })
             except AppError as exc:
                 errors.append({"filename": name, "code": exc.code, "message": exc.message})
         if prepared:
@@ -292,21 +273,8 @@ class GalleryService:
         cutout = self.config.relative_to_data(item['cutout_path'])
         processed = preprocess_image(item['cutout_path'].read_bytes(), preprocess_version=bundle.preprocess_version)
         features = extract_features(processed, bundle)
-        source_file = item['source_file']
-        source = item['scanned_from'] or self.config.relative_to_data(source_file)
-        created_source = False
-        try:
-            if not item['scanned_from']:
-                source_file.parent.mkdir(parents=True, exist_ok=True)
-                if not source_file.is_file():
-                    with source_file.open('xb') as stream:
-                        created_source = True
-                        stream.write(item['source_payload'])
-            image_id = self.repository.insert_with_vectors(source, cutout, species, 'pending', features, bundle)
-        except Exception:
-            if created_source:
-                source_file.unlink(missing_ok=True)
-            raise
+        image_id = self.repository.insert_with_vectors(
+            item['source_path'], cutout, species, 'pending', features, bundle)
         return {'image_id': image_id, 'filename': item['filename'], 'species': species,
                 'image_url': f'/api/gallery/image/{image_id}/processed',
                 'cutout_url': f'/api/gallery/image/{image_id}/cutout'}
