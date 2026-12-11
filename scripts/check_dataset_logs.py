@@ -1,4 +1,4 @@
-"""Kiểm tra ảnh trong dataset512-left/images512 khớp manifest, orientation-log, inventory và ATTRIBUTION."""
+"""Kiểm tra ảnh nguồn gallery và validation khớp các hồ sơ dữ liệu."""
 from pathlib import Path
 import argparse
 import csv
@@ -34,9 +34,12 @@ def sha256_pixels(path: Path) -> str:
 # Đối chiếu ảnh với manifest, orientation-log, inventory, runtime manifest và ATTRIBUTION; trả về danh sách lỗi.
 def check(config) -> list[str]:
     problems: list[str] = []
-    root = config.data_root / "dataset512-left"
-    data_root = config.data_root
-    disk = {str(p.relative_to(data_root)).replace("\\", "/") for p in (root / "images512").glob("*/*.png")}
+    disk = {config.relative_to_data(path) for path in config.source_root.glob("*/*.png")}
+    archived = {config.relative_to_data(config.source_root / path.relative_to(config.validation_source_root))
+                for path in config.validation_source_root.glob("*/*.png")}
+    for path in sorted(disk & archived):
+        problems.append(f"image exists in both gallery and validation folders: {path}")
+    disk |= archived
     manifest = load(config.source_manifest_path)
     man_paths = [row["data_relative_path"] for row in manifest]
     # Ảnh bổ sung đã nhập được theo dõi trong SQLite, ngoài hồ sơ bộ nguồn.
@@ -52,7 +55,7 @@ def check(config) -> list[str]:
         if count > 1:
             problems.append(f"duplicate manifest rows ({count}): {path}")
     for row in manifest:
-        path = data_root / row["data_relative_path"]
+        path = config.resolve_source_image_path(row["data_relative_path"])
         if not path.exists():
             continue
         if sha256_file(path) != row["file_sha256"]:
@@ -73,7 +76,7 @@ def check(config) -> list[str]:
         if count > 1:
             problems.append(f"duplicate orientation rows ({count}): {path}")
     for row in orientation:
-        path = data_root / row["orientation_output_relative_path"]
+        path = config.resolve_source_image_path(row["orientation_output_relative_path"])
         if path.exists() and sha256_file(path) != row["file_sha256"]:
             problems.append(f"orientation checksum mismatch: {row['orientation_output_relative_path']}")
 
@@ -108,7 +111,7 @@ def main() -> None:
     args = parser.parse_args()
     config = AppConfig.default()
     problems = check(config)
-    images = len(list((config.data_root / "dataset512-left/images512").glob("*/*.png")))
+    images = sum(1 for root in (config.source_root, config.validation_source_root) for _ in root.glob("*/*.png"))
     if not args.quiet:
         print(f"images={images} problems={len(problems)}")
     for problem in problems[:40]:

@@ -94,7 +94,8 @@ def main():
     cache=out/'baseline_validation_vectors.npz';cache_meta=out/'baseline_validation_vectors.json'
     query_signature={'baseline_signature':bundle.signature,
         'source_manifest_sha256':sha256(base.source_manifest_path.read_bytes()).hexdigest(),
-        'query_source_sha256':[sha256(base.resolve_data_path(r['relative_path']).read_bytes()).hexdigest() for r in validation]}
+        'query_source_sha256':[sha256(base.resolve_source_image_path(r['relative_path']).read_bytes()).hexdigest()
+                               for r in validation]}
     queries=[]
     if cache.exists() and cache_meta.exists() and json.loads(cache_meta.read_text())==query_signature:
         with np.load(cache,allow_pickle=False) as data:
@@ -104,7 +105,7 @@ def main():
         processing=DatasetProcessingService(base)
         gallery_pixels={records[c.image_id]['processed_sha256'] for c in loaded.candidates}
         for index,row in enumerate(validation,1):
-            payload=base.resolve_data_path(row['relative_path']).read_bytes()
+            payload=base.resolve_source_image_path(row['relative_path']).read_bytes()
             mask=processing.query_cutout(payload)
             image=preprocess_image(mask,preprocess_version=base.preprocess_version)
             if image.pixel_sha256 in gallery_pixels:raise ValueError('Validation query pixels overlap gallery')

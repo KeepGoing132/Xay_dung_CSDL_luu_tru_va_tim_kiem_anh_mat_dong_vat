@@ -288,17 +288,21 @@ async def search_api(request: Request) -> JSONResponse:
 
 
 # API trả chi tiết truy vấn cũ cùng danh sách ảnh kết quả kèm preview.
-async def history_api(request: Request) -> JSONResponse:
+def history_api(request: Request) -> JSONResponse:
     config, repository, _ = request_services(request)
     query_id = int(request.path_params["query_id"])
     rows = repository.get_search_items(query_id)
     items = []
     for row in rows:
+        try:
+            image = result_image(config, row["cutout_path"]) if row["cutout_path"] else None
+        except (OSError, ValueError, AppError):
+            image = None
         items.append(
             {
                 **row,
                 "species_name": row.get("species_name") or "Chưa định danh",
-                "image": result_image(config, row["cutout_path"]),
+                "image": image,
             }
         )
     if not items:
@@ -329,10 +333,15 @@ async def processing_cancel_api(request: Request) -> JSONResponse:
     return JSONResponse({"job": processing_jobs().cancel()})
 
 
-# Tạo GalleryService gắn với config, repository và dịch vụ xử lý hiện hành.
+# Giữ cache hash ảnh dùng chung qua các lượt quét.
+@lru_cache(maxsize=6)
+def cached_gallery_service(config, repository, processing):
+    return GalleryService(config, repository, processing)
+
+
 def gallery_service(request: Request) -> GalleryService:
     config, repository, _ = request_services(request)
-    return GalleryService(config, repository, processing_jobs().service)
+    return cached_gallery_service(config, repository, processing_jobs().service)
 
 
 # API liệt kê ảnh gallery theo chế độ xem, loài và phân trang.
@@ -415,6 +424,7 @@ async def lifespan(app):
     yield
     if hasattr(processing_jobs, "cache_info") and processing_jobs.cache_info().currsize:
         await run_in_threadpool(processing_jobs().shutdown)
+    cached_gallery_service.cache_clear()
 
 
 async def favicon(request: Request) -> FileResponse:

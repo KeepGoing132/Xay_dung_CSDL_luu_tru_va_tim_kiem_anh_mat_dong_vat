@@ -136,7 +136,7 @@ def evaluate_runs(rows, runs, config, bundle, candidates, gallery_pixel_hashes=(
         try:
             start = perf_counter()
             query_row = originals[row["relative_path"]]
-            payload = config.resolve_data_path(query_row["relative_path"]).read_bytes()
+            payload = config.resolve_source_image_path(query_row["relative_path"]).read_bytes()
             crop = IngestionService._crop_from_row(query_row)
             payload = processing.query_cutout(payload, crop)
             crop = None

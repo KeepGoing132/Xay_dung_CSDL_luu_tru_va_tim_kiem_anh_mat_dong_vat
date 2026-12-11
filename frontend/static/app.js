@@ -322,9 +322,12 @@
 
   // Sinh HTML thẻ kết quả gồm hạng, ảnh, loài và điểm tổng.
   function resultCard(item) {
+    const preview = item.image
+      ? `<img src="${escapeHtml(item.image)}" alt="Kết quả hạng ${item.rank}: ${escapeHtml(item.species_name)}" loading="lazy">`
+      : '<div class="result-image-unavailable">Ảnh không khả dụng</div>';
     return `<article class="result-card">
       <span class="rank-badge">#${item.rank}</span>
-      <img src="${item.image}" alt="Kết quả hạng ${item.rank}: ${escapeHtml(item.species_name)}" loading="lazy">
+      ${preview}
       <h3 title="${escapeHtml(item.species_name)}">${escapeHtml(item.species_name)}</h3>
       <p><span>ID ${item.image_id}</span><strong>${Number(item.scores?.total ?? item.total_score).toFixed(4)}</strong></p>
     </article>`;
@@ -509,10 +512,13 @@
       extract_features: "Trích đặc trưng và lưu vào cơ sở dữ liệu" };
     $("#processing-job-status").textContent = job ? (statuses[job.status] || job.status) : "Chưa có tác vụ";
     $("#processing-job-status").dataset.state = job?.status || "idle";
-    $("#processing-job").textContent = job ? (phases[job.phase] || "Xử lý ảnh")
-      : "Chọn một thao tác ở trên để bắt đầu. Ảnh đã xử lý được giữ lại.";
     const total = Math.max(Number(job?.total) || 0, 0);
     const completed = Math.min(Math.max(Number(job?.completed) || 0, 0), total);
+    $("#processing-job").textContent = job ? (phases[job.phase] || "Xử lý ảnh")
+      : "Chọn một thao tác ở trên để bắt đầu. Ảnh đã xử lý được giữ lại.";
+    if (job?.status === "completed" && !total && !job.result?.segmentation?.succeeded) {
+      $("#processing-job").textContent = "Không có ảnh cần xử lý ở bước này.";
+    }
     $("#processing-progress-block").classList.toggle("is-hidden", !job || (!total && job.status !== "running"));
     const progress = $("#processing-progress");
     progress.max = Math.max(total, 1);

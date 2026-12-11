@@ -186,6 +186,9 @@ def test_scan_finds_new_files_in_source_folder_and_imports_them(gallery):
     service, search, _ = gallery
     config = service.config
     config.source_manifest_path.unlink()
+    validation_image = config.validation_source_root / 'cat' / 'validation-without-mask.png'
+    validation_image.parent.mkdir(parents=True)
+    validation_image.write_bytes(png(9))
     assert service.scan()["total"] == 0
     archived = config.relative_to_data(config.source_root / 'cat/5.png')
     blocked = service.import_scanned([archived])
@@ -222,14 +225,37 @@ def test_scan_finds_new_files_in_source_folder_and_imports_them(gallery):
 
 def test_scan_web_api(gallery, monkeypatch):
     import backend.api.app as web
+    from types import SimpleNamespace
+
     service, search, _ = gallery
     config, repository = service.config, service.repository
     monkeypatch.setattr(web, "services", lambda: (config, repository, search))
-    monkeypatch.setattr(web, "gallery_service", lambda request: service)
+    monkeypatch.setattr(web, "processing_jobs", lambda: SimpleNamespace(service=service.processing, busy=False))
+    mask_paths = {config.resolve_data_path(row['cutout_path']) for row in repository.audit_image_records()}
+    opens = []
+    original_open = Image.open
+
+    def track_open(file, *args, **kwargs):
+        if isinstance(file, Path) and file in mask_paths:
+            opens.append(file)
+        return original_open(file, *args, **kwargs)
+
+    monkeypatch.setattr(Image, "open", track_open)
     path = drop_into_source_folder(config, "wolf/w1.png", png(12))
     with TestClient(web.app) as client:
         scan = client.get("/api/gallery/scan").json()
         assert [item["path"] for item in scan["items"]] == [path]
+        assert set(opens) == mask_paths
+        opens.clear()
+        assert client.get("/api/gallery/scan").json() == scan
+        assert opens == []
+        changed = next(iter(mask_paths))
+        with original_open(changed) as image:
+            updated = image.copy()
+        updated.putpixel((30, 30), (1, 2, 3, 255))
+        updated.save(changed)
+        assert client.get("/api/gallery/scan").json() == scan
+        assert opens == [changed]
         assert client.get(scan["items"][0]["preview_url"]).status_code == 200
         assert client.get("/api/gallery/scan/preview?path=../database/schema.sql").status_code == 422
         imported = client.post("/api/gallery/scan/import", json={"paths": [path], "species": "cat"})

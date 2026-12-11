@@ -16,11 +16,11 @@ const keys = ['hog', 'spatial_hsv', 'rootsift_vlad', 'gabor'];
 const sandbox = {
   $: node, featureKeys: keys, featureLabel: (key) => key,
   escapeHtml: (s) => String(s).replaceAll('<', '&lt;').replaceAll('>', '&gt;'),
-  formatNumber: (n) => Number(n).toFixed(1), resultCard: () => '<article></article>',
+  formatNumber: (n) => Number(n).toFixed(1),
   renderRegionalHsvChart: () => {}, renderVladChart: () => {}, icon: () => '', window: {},
 };
 vm.createContext(sandbox);
-vm.runInContext(source.slice(source.indexOf('  function renderSearchResults('), source.indexOf('  function renderVladChart(')), sandbox);
+vm.runInContext(source.slice(source.indexOf('  function resultCard('), source.indexOf('  function renderVladChart(')), sandbox);
 const data = {
   query_id: 4, candidate_count: 500,
   timings: {preprocess_ms: 1, extract_ms: 2, rank_ms: 3, processing_ms: 6, segmentation_ms: 0, preview_ms: 4, request_ms: 11},
@@ -46,4 +46,8 @@ data.query.dimensions = {hog: 512, spatial_hsv: 512, rootsift_vlad: 4096, gabor:
 sandbox.renderSearchResults(data);
 assert.equal(node('#feature-spatial-prior').src, 'prior-map');
 assert.equal(node('#hog-caption').textContent, 'HOG hai mức; PCA còn 512 chiều');
+const unavailable = sandbox.resultCard({image: null, image_id: 1, rank: 1, species_name: 'cat', total_score: .5});
+assert.match(unavailable, /Ảnh không khả dụng/);
+assert.match(unavailable, /ID 1.*0\.5000/);
+assert.doesNotMatch(unavailable, /<img/);
 console.log('Frontend: descriptor previews, timings and escaping passed');

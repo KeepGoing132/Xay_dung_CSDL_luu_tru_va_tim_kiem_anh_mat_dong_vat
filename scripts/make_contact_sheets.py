@@ -37,7 +37,7 @@ def main() -> None:
         sheet = Image.new("RGB", (cols * tile_w, rows_per_sheet * tile_h), "white")
         draw = ImageDraw.Draw(sheet)
         for index, row in enumerate(chunk):
-            image = Image.open(config.resolve_data_path(row["relative_path"])).convert("RGB")
+            image = Image.open(config.resolve_source_image_path(row["relative_path"])).convert("RGB")
             thumb = ImageOps.fit(image, (128, 128), method=Image.Resampling.LANCZOS)
             x = (index % cols) * tile_w + 8
             y = (index // cols) * tile_h + 4

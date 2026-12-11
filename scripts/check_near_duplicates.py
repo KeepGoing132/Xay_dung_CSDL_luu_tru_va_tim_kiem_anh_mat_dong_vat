@@ -38,7 +38,7 @@ def main() -> None:
     args = parser.parse_args()
     config = AppConfig.default()
     rows = read_source_rows(config, args.manifest)
-    hashes = [difference_hash(config.resolve_data_path(row["relative_path"])) for row in rows]
+    hashes = [difference_hash(config.resolve_source_image_path(row["relative_path"])) for row in rows]
     pairs: list[dict[str, str | int]] = []
     for left in range(len(rows)):
         for right in range(left + 1, len(rows)):

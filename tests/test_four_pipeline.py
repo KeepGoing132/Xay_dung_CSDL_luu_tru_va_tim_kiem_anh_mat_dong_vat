@@ -162,6 +162,8 @@ def test_top_five_unique_ties_and_all_species():
 
 
 def test_import_search_history_cache_and_missing_files(ready,monkeypatch):
+    import backend.api.app as web
+
     service,rows,masks,repo=ready
     assert repo.dataset_integrity()['vector_count']==20
     monkeypatch.setattr(DatasetProcessingService,'query_cutout',lambda self,payload,crop=None:service.cutout_path({'source_path': rows[-1]['relative_path'], 'cutout_path': None}).read_bytes())
@@ -174,6 +176,13 @@ def test_import_search_history_cache_and_missing_files(ready,monkeypatch):
     loaded=search.load_gallery()[0]
     target=service.config.resolve_data_path(loaded.candidates[0].cutout_path)
     payload=target.read_bytes();target.unlink()
+    monkeypatch.setattr(web, 'services', lambda: (service.config, repo, search))
+    with TestClient(web.app) as client:
+        history = client.get(f'/api/history/{response.query_id}')
+        assert history.status_code == 200
+        items = history.json()['items']
+        assert [item['total_score'] for item in items] == [item['total_score'] for item in stored]
+        assert [item['image_id'] for item in items if item['image'] is None] == [loaded.candidates[0].image_id]
     broken=search.load_gallery()[0]
     assert len(broken.candidates)==4 and broken.rejected[0].image_id==loaded.candidates[0].image_id
     with pytest.raises(AppError):search.search(SearchRequest(b'ignored by test stub'))
@@ -274,6 +283,50 @@ def test_batch_segmentation_publishes_system_temp_masks_and_updates_catalog(app_
     assert not any(path.exists() for path in temporary_paths)
     assert not list(app_config.data_root.rglob('*.part'))
     assert not (app_config.data_root / 'processing_jobs').exists()
+
+
+def test_batch_rebuild_replaces_vectors_and_limit_selects_work_after_ready_images(ready, monkeypatch):
+    from threading import Event
+
+    service, _, _, repo = ready
+    row = service.sources()[-1]
+    image_id = row['image_id']
+    mask_path = service.cutout_path(row)
+    source_path = service.config.resolve_data_path(row['source_path'])
+    search = SearchService(service.config, repo)
+    original = next(candidate for candidate in search.load_gallery()[0].candidates if candidate.image_id == image_id)
+
+    def model(arguments, log, cancelled, progress):
+        inputs = Path(arguments[arguments.index('--input') + 1])
+        outputs = Path(arguments[arguments.index('--output') + 1])
+        outputs.mkdir()
+        for path in inputs.iterdir():
+            with Image.open(path) as image:
+                mask = image.convert('RGBA')
+            alpha = Image.new('L', mask.size, 255)
+            alpha.paste(0, (0, 0, mask.width, 30))
+            mask.putalpha(alpha)
+            mask.save(outputs / (path.name + '.png'))
+
+    monkeypatch.setattr(service, '_model', model)
+    replacement = Image.fromarray(np.random.default_rng(77).integers(0, 256, (512, 512, 3), dtype=np.uint8))
+    replacement.save(source_path)
+    mask_path.unlink()
+
+    segmentation = service.run('remove_background', 1, lambda **event: None, Event(), 'batch')
+    assert segmentation['segmentation']['succeeded'] == 1
+    assert repo.image_records([image_id])[image_id]['feature_count'] == 0
+    assert service.summary()['approved_gallery'] == 4
+    assert image_id not in {candidate.image_id for candidate in search.load_gallery()[0].candidates}
+    extraction = service.run('extract_features', 1, lambda **event: None, Event(), 'batch')
+    assert extraction['import']['created'] == 1
+    updated = next(candidate for candidate in search.load_gallery()[0].candidates if candidate.image_id == image_id)
+    assert not np.array_equal(updated.features.vectors['hog'], original.features.vectors['hog'])
+
+    mask_path.unlink()
+    pipeline = service.run('pipeline', 1, lambda **event: None, Event(), 'batch')
+    assert pipeline['segmentation']['succeeded'] == pipeline['import']['created'] == 1
+    assert repo.image_records([image_id])[image_id]['feature_count'] == 4
 
 
 def test_web_single_config_search_and_initial_setup(ready,monkeypatch,app_config):

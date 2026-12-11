@@ -263,6 +263,7 @@ input[type="range"]::-moz-range-thumb { width: 10px; height: 10px; border: 3px s
 @keyframes card-in { from { opacity: 0; transform: translateY(30px) scale(.95); filter: blur(8px); } }
 .result-card:first-child { border-color: rgba(243,107,33,.5); box-shadow: 0 0 20px rgba(243,107,33,.15); }
 .result-card img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 9px; background: #111; transition: transform 0.6s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.result-image-unavailable { width: 100%; aspect-ratio: 1; display: grid; place-items: center; padding: 10px; border-radius: 9px; background: #111; color: var(--muted); font-size: var(--text-xs); text-align: center; }
 .result-card:hover img { transform: scale(1.06); }
 .rank-badge { position: absolute; top: 14px; left: 14px; min-width: 25px; height: 25px; padding: 0 6px; display: grid; place-items: center; border-radius: 7px; color: #151312; background: var(--primary); font: 700 var(--text-xs) var(--font-mono); }
 .result-card h3 { margin: 10px 2px 2px; overflow: hidden; color: var(--text); font-size: var(--text-md); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }

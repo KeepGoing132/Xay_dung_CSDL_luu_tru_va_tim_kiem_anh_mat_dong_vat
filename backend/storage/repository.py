@@ -80,6 +80,13 @@ class Repository:
             if not updated.rowcount:
                 raise ValueError('Image does not exist or already has a cutout')
 
+    def invalidate_cutout_vectors(self, image_id, cutout_path):
+        with self._gallery_write() as connection:
+            row = connection.execute('SELECT cutout_path FROM images WHERE image_id=?', (image_id,)).fetchone()
+            if row is None or row['cutout_path'] != cutout_path:
+                raise invalid('CONFIG_MISMATCH', 'Đường dẫn ảnh đã thay đổi', image_id=image_id)
+            connection.execute('DELETE FROM features WHERE image_id=?', (image_id,))
+
     def set_statuses(self, decisions):
         with self._gallery_write() as connection:
             for image_id, expected, status in decisions:
@@ -273,6 +280,10 @@ class Repository:
                 similarities={key: cfg.parameters['similarity'] for key, cfg in bundle.configs.items()},
                 config_signature=bundle.signature)))
         return LoadCandidatesResult(tuple(candidates), tuple(rejected))
+
+    def gallery_revision(self):
+        with self.connect() as connection:
+            return connection.execute('PRAGMA user_version').fetchone()[0]
 
     def gallery_fingerprint(self, bundle):
         with self.connect() as connection:

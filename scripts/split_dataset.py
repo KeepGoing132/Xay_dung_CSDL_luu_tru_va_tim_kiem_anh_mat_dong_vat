@@ -120,7 +120,7 @@ def check(config, *, per_species_range=(MIN_TEST_PER_SPECIES, MAX_TEST_PER_SPECI
         if path in seen:
             problems.append(f"duplicate relative_path: {path}")
         seen.add(path)
-        if not (config.data_root / row["data_relative_path"]).is_file():
+        if not config.resolve_source_image_path(row["data_relative_path"]).is_file():
             problems.append(f"manifest row without file: {row['data_relative_path']}")
         if row["split"] not in {"gallery", "test"}:
             problems.append(f"split must be gallery/test, got {row['split']!r}: {path}")
@@ -153,7 +153,7 @@ def export(config, output: Path, *, fields: list[str] | None = None,
         raise ValueError("No test rows in the manifest; run --action apply first")
     copied = verified = 0
     for row in test:
-        source = config.data_root / row["data_relative_path"]
+        source = config.resolve_source_image_path(row["data_relative_path"])
         target = output / row["relative_path"]
         target.parent.mkdir(parents=True, exist_ok=True)
         digest = sha256(source.read_bytes()).hexdigest()
@@ -219,7 +219,7 @@ def main() -> None:
         raise SystemExit(f"--test-per-species must be within {MIN_TEST_PER_SPECIES}-{MAX_TEST_PER_SPECIES}")
     fields, rows = load(manifest)
     present = {row["data_relative_path"] for row in rows
-               if (config.data_root / row["data_relative_path"]).is_file()}
+               if config.resolve_source_image_path(row["data_relative_path"]).is_file()}
     selection, promoted = assign(rows, seed=args.seed, per_species=args.test_per_species,
                                  approve_reviewed=args.approve_reviewed_candidates, present=present)
     result = report(rows, selection, promoted, seed=args.seed, per_species=args.test_per_species,

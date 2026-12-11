@@ -59,11 +59,12 @@ class DatasetProcessingService:
 
     def summary(self):
         rows = self.sources()
+        cutouts = [row for row in rows if self.cutout_path(row).is_file()]
         return {
             'total': len(rows),
-            'cutouts': sum(self.cutout_path(row).is_file() for row in rows),
+            'cutouts': len(cutouts),
             'imported': sum(row['feature_count'] == 4 for row in rows),
-            'approved_gallery': self.repository.gallery_counts()['active'],
+            'approved_gallery': sum(row['status'] == 'approved' and row['feature_count'] == 4 for row in cutouts),
             'output_folder': self.config.relative_to_data(self.cutouts),
             'database': self.config.relative_to_data(self.config.db_path),
         }
@@ -149,6 +150,9 @@ class DatasetProcessingService:
                         continue
                     validate_cutout(source, produced)
                     target = self.cutout_path(row)
+                    if row['cutout_path']:
+                        # Drop the old vectors before the replacement PNG becomes visible to search.
+                        self.repository.invalidate_cutout_vectors(row['image_id'], row['cutout_path'])
                     publish_cutout(produced, target)
                     if not row['cutout_path']:
                         self.repository.set_cutout(row['image_id'], self.config.relative_to_data(target))
@@ -159,11 +163,19 @@ class DatasetProcessingService:
         if action not in {'remove_background', 'extract_features', 'pipeline'}:
             raise ValueError('Unsupported processing action')
         rows = self.sources()
-        if limit is not None and (type(limit) is not int or not 1 <= limit <= len(rows)):
+        if limit is not None and (type(limit) is not int or limit < 1):
             raise ValueError('Invalid processing limit')
+        selected = []
+        for row in rows:
+            has_cutout = bool(row['cutout_path']) and self.cutout_path(row).is_file()
+            needs_segmentation = action != 'extract_features' and not has_cutout
+            needs_features = action != 'remove_background' and has_cutout and row['feature_count'] != 4
+            if needs_segmentation or needs_features:
+                selected.append(row)
+        selected = selected[:limit]
         result = {}
         if action in {'remove_background', 'pipeline'}:
-            result['segmentation'] = self._segment_sources(rows[:limit], update, cancelled, job_id)
+            result['segmentation'] = self._segment_sources(selected, update, cancelled, job_id)
         if action in {'extract_features', 'pipeline'}:
             def preparing(**changes):
                 if cancelled.is_set():
@@ -171,20 +183,25 @@ class DatasetProcessingService:
                 update(**changes)
 
             available = [row for row in self.sources() if row['cutout_path'] and self.cutout_path(row).is_file()]
+            selected_ids = {row['image_id'] for row in selected}
+            to_extract = [row for row in available if row['image_id'] in selected_ids and row['feature_count'] != 4]
+            preparing(phase='extract_features', completed=0, total=len(to_extract), source='')
+            if not to_extract:
+                result['import'] = {'created': 0, 'skipped': len(selected), 'failed': 0}
+                return result
             training = [row for row in available if row['status'] in {'pending', 'approved'}]
             if self.repository.has_bound_model():
                 bundle = self.repository.ensure_bundle()
             else:
                 bundle = prepare_model(self.config, training, preparing)
-            selected = [row for row in available[:limit] if row['feature_count'] != 4]
-            preparing(phase='extract_features', completed=0, total=len(selected), source='')
-            for index, row in enumerate(selected, 1):
+            preparing(phase='extract_features', completed=0, total=len(to_extract), source='')
+            for index, row in enumerate(to_extract, 1):
                 preparing(source=row['source_path'])
                 cutout = self.cutout_path(row)
                 processed = preprocess_image(cutout.read_bytes(), preprocess_version=bundle.preprocess_version)
                 self.repository.store_vectors(row['image_id'], row['cutout_path'], extract_features(processed, bundle), bundle)
                 preparing(completed=index, created=index)
-            result['import'] = {'created': len(selected), 'skipped': len(available[:limit]) - len(selected), 'failed': 0}
+            result['import'] = {'created': len(to_extract), 'skipped': len(selected) - len(to_extract), 'failed': 0}
         return result
 
     # Tách nền ảnh truy vấn, cache mask theo hash; trả bytes PNG cutout.
@@ -231,14 +248,14 @@ class ProcessingJobs:
         if not isinstance(action, str) or action not in {"remove_background", "extract_features", "pipeline"}:
             raise ValueError("Unsupported action")
         count = len(self.service.sources())
-        if limit is not None and (type(limit) is not int or limit < 1 or limit > count):
+        if limit is not None and (type(limit) is not int or limit < 1):
             raise ValueError("Invalid processing limit")
         with self._lock:
             if self.busy:
                 raise invalid("PROCESSING_BUSY", "Một tác vụ đang chạy; hãy đợi hoặc dừng tác vụ đó")
             self._cancelled = threading.Event()
             self._active = {"job_id": uuid4().hex, "action": action, "limit": limit, "status": "running",
-                            "phase": "starting", "completed": 0, "total": count,
+                            "phase": "starting", "completed": 0, "total": min(count, limit) if limit is not None else count,
                             "started_at": datetime.now(timezone.utc).isoformat(), "error": None}
             snapshot = dict(self._active)
             self._worker = threading.Thread(target=self._run, daemon=True)

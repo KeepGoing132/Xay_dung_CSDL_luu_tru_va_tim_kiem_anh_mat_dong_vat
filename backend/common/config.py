@@ -229,6 +229,10 @@ class AppConfig:
     def source_root(self):
         return self.data_root / "dataset512-left/images512"
 
+    @property
+    def validation_source_root(self):
+        return self.source_root.with_name("validation512")
+
     def archived_cutout_path(self, source: Path) -> Path:
         relative = source.relative_to(self.source_root.resolve())
         return (self.data_root / 'background_removed-test' / OFFICIAL_MASK_DIRECTORY
@@ -289,6 +293,16 @@ class AppConfig:
         if path != root and root not in path.parents:
             raise ValueError(f"Path escapes data root: {relative_path}")
         return path
+
+    def resolve_source_image_path(self, relative_path: str) -> Path:
+        """Read archived validation images using the original provenance paths."""
+        path = self.resolve_data_path(relative_path)
+        source_root = self.source_root.resolve()
+        if path.is_file() or not path.is_relative_to(source_root):
+            return path
+        archive = self.validation_source_root.relative_to(self.data_root)
+        archived = self.resolve_data_path((archive / path.relative_to(source_root)).as_posix())
+        return archived if archived.is_file() else path
 
     # Chuyển đường dẫn tuyệt đối thành chuỗi tương đối so với data root.
     def relative_to_data(self, path: Path) -> str:

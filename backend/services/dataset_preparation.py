@@ -11,7 +11,7 @@ def prepare_manifest_calibration(config, *, allow_partial=False, progress=None):
     sources = read_source_rows(config)
     # The model receives the same normalized RGB canvas as query_cutout.
     for row in sources:
-        with Image.open(config.resolve_data_path(row["relative_path"])) as image:
+        with Image.open(config.resolve_source_image_path(row["relative_path"])) as image:
             if image.mode != "RGB" or image.size != (512, 512) or image.getexif().get(274, 1) != 1:
                 raise ValueError(f"Source must already be normalized RGB 512: {row['relative_path']}")
         if any(row.get(key, "").strip() for key in ("crop_x", "crop_y", "crop_size")):

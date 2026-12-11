@@ -132,6 +132,10 @@ def test_dataset_provenance_uses_stored_rgb_without_reapplying_download_crop(app
     assert read_source_rows(app_config)[0]['split'] == 'test'
     originals = evaluate.load_query_originals(config, path)
     assert originals['background_removed-test/foreground4-v1/cat/one.png.png'] == normalized
+    archived = config.validation_source_root / 'cat/one.png'
+    archived.parent.mkdir(parents=True)
+    archived.write_bytes(b'archived validation image')
+    assert config.resolve_source_image_path(normalized['relative_path']) == archived
 
 
 def test_explicit_test_manifest_keeps_its_split_and_query_crop(app_config, tmp_path):

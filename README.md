@@ -54,7 +54,7 @@ scripts/                   SCRIPT DÒNG LỆNH · chuẩn bị dữ liệu, họ
 tests/                     pytest + node --test
 docs/                      Tài liệu: sơ đồ kiến trúc, báo cáo, đề bài
 data/                      Dữ liệu runtime (không đưa vào git)
-  dataset512-left/         Ảnh nguồn RGB512 trong images512/
+  dataset512-left/         Ảnh nguồn RGB512, với images512/ cho gallery và validation512/ cho đánh giá
   background_removed/      PNG tách nền của gallery và bộ đệm truy vấn
   background_removed-test/ PNG phục vụ đánh giá, ngoài danh mục truy hồi
   calibration/             Mô hình đặc trưng đóng băng theo profile
@@ -87,8 +87,10 @@ trong SQLite thay đổi để lần tìm kế tiếp nạp lại ứng viên.
 ## Dữ liệu
 
 Kho vận hành có 781 ảnh RGB 512 × 512 đã duyệt, gồm 3.124 vector của 10 loài.
-50 ảnh đánh giá có PNG trong `background_removed-test`, nằm ngoài danh mục SQLite và
-được bỏ qua khi quét thư mục nguồn. Với PCA512, tập này phục vụ validation để chọn
+50 ảnh nguồn đánh giá nằm trong `data/dataset512-left/validation512/<loài>/`, bên ngoài
+thư mục quét `images512/` và danh mục SQLite. Thư mục `background_removed-test/` chứa
+47 PNG đã tách nền để kiểm tra trực quan. Các script đánh giá vẫn đọc được đường dẫn
+ảnh gốc trong hồ sơ nguồn. Với PCA512, tập này phục vụ validation để chọn
 cấu hình; đánh giá test độc lập cần tập ảnh riêng. Ứng dụng dùng một kho chung và
 không lưu chia tập trong CSDL.
 

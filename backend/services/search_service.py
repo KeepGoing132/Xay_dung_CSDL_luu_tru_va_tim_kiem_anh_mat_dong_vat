@@ -26,13 +26,16 @@ class SearchService:
     # Nạp ứng viên gallery, cache theo fingerprint; trả danh sách kèm cờ cache.
     def load_gallery(self, bundle=None):
         bundle = bundle or self.repository.ensure_bundle()
-        fingerprint = self.repository.gallery_fingerprint(bundle)
-        cached = self._candidate_cache
-        if cached is not None and cached[0] == fingerprint:
-            return cached[1], fingerprint, True
-        loaded = self.repository.load_candidates(bundle)
-        self._candidate_cache = (fingerprint, loaded)
-        return loaded, fingerprint, False
+        for _ in range(2):
+            fingerprint = self.repository.gallery_fingerprint(bundle)
+            cached = self._candidate_cache
+            if cached is not None and cached[0] == fingerprint:
+                return cached[1], fingerprint, True
+            loaded = self.repository.load_candidates(bundle)
+            if self.repository.gallery_revision() == fingerprint[0]:
+                self._candidate_cache = (fingerprint, loaded)
+                return loaded, fingerprint, False
+        raise invalid('GALLERY_CHANGED', 'Gallery đang thay đổi. Hãy thử lại sau khi xử lý ảnh.')
 
     # Dựng các bộ trọng số gợi ý theo cấu hình hiện hành.
     def weight_presets(self, bundle):

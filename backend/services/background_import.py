@@ -34,7 +34,7 @@ def build_manifest(config, source_manifest, cutouts_dir, allow_partial=False, re
         if not cutout.is_file():
             missing.append(source["relative_path"])
             continue
-        original = config.resolve_data_path(source["relative_path"])
+        original = config.resolve_source_image_path(source["relative_path"])
         try:
             validate_cutout(original, cutout)
         except (OSError, ValueError) as exc:

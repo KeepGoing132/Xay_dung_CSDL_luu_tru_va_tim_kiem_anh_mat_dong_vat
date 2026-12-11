@@ -45,6 +45,8 @@ class GalleryService:
         self.config = config
         self.repository = repository
         self.processing = processing or DatasetProcessingService(config)
+        self._pixel_hashes = {}
+        self._pixel_hash_lock = threading.Lock()
 
     # Thư mục lưu mask nền của ảnh thêm từ giao diện.
     @property
@@ -52,21 +54,31 @@ class GalleryService:
         return self.config.data_root / "background_removed" / "additions" / OFFICIAL_MASK_DIRECTORY
 
     def _known_pixel_hashes(self):
-        known = set()
-        for row in self.repository.audit_image_records():
-            cutout = self.config.resolve_data_path(row['cutout_path']) if row['cutout_path'] else None
-            try:
-                if cutout and cutout.is_file():
-                    # The mask preserves the normalized RGB of the selected crop.
-                    with Image.open(cutout) as mask:
-                        known.add(sha256(mask.convert('RGB').tobytes()).hexdigest())
-                else:
-                    path = self.config.resolve_data_path(row['source_path'])
-                    image = preprocess_image(path.read_bytes(), preprocess_version=SOURCE_PREPROCESS_VERSION)
-                    known.add(image.pixel_sha256)
-            except (OSError, AppError):
-                continue
-        return known
+        with self._pixel_hash_lock:
+            current = {}
+            for row in self.repository.audit_image_records():
+                cutout = self.config.resolve_data_path(row['cutout_path']) if row['cutout_path'] else None
+                try:
+                    use_cutout = cutout is not None and cutout.is_file()
+                    path = cutout if use_cutout else self.config.resolve_data_path(row['source_path'])
+                    stat = path.stat()
+                    stamp = (stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+                    key = (path, use_cutout)
+                    cached = self._pixel_hashes.get(key)
+                    if cached is not None and cached[0] == stamp:
+                        digest = cached[1]
+                    elif use_cutout:
+                        # The cutout preserves the normalized RGB of the selected crop.
+                        with Image.open(path) as mask:
+                            digest = sha256(mask.convert('RGB').tobytes()).hexdigest()
+                    else:
+                        image = preprocess_image(path.read_bytes(), preprocess_version=SOURCE_PREPROCESS_VERSION)
+                        digest = image.pixel_sha256
+                    current[key] = (stamp, digest)
+                except (OSError, AppError):
+                    continue
+            self._pixel_hashes = current
+            return {digest for _, digest in current.values()}
 
     # Dựng trang danh sách ảnh gallery kèm loài, trạng thái và số đếm.
     def listing(self, view: str = "active", species: str | None = None, offset: int = 0, limit: int = 24) -> dict:

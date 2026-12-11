@@ -45,7 +45,7 @@ def main() -> None:
     outputs.mkdir(parents=True)
     pending = []
     for row in rows:
-        payload = config.resolve_data_path(row["relative_path"]).read_bytes()
+        payload = config.resolve_source_image_path(row["relative_path"]).read_bytes()
         crop = IngestionService._crop_from_row(row)
         key, rgb_png = query_cache_key(payload, crop)
         if (cache / f"{key}.png.png").is_file():
